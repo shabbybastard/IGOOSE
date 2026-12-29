@@ -74,7 +74,7 @@ select. The version shown is the one from `package.json`, read by
   **Simulator**.
 - Saved Bluetooth devices appear under the buttons, with Connect and Forget
   controls, plus a Reconnect link for the last connected Bluetooth device.
-- Four folded cards are closed by default: **Before you connect**,
+- Four folded cards are closed by default: **Before you connect (BT)**,
   **Supported models**, **What stays on this page**, and **What works on
   which model**. The last contains the model capability table, checked
   against [`src/protocol/model.ts`](src/protocol/model.ts) by
@@ -423,7 +423,7 @@ git push --follow-tags
 ```
 
 `npm version` edits `package.json`, commits it and tags the commit (for
-example `v0.1.1`). The tag starts
+example `v0.1.2`). The tag starts
 [`.github/workflows/release.yml`](.github/workflows/release.yml), which
 checks that the tag names the version in `package.json`, runs
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and publishes a GitHub

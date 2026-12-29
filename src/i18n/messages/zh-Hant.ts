@@ -18,7 +18,7 @@ export const zhHant = {
     demoLead: '手邊沒有裝置？選擇一個型號，用模擬裝置試試。',
     demoTile: '試用模擬的 {{model}}',
     before: {
-      title: '連接之前',
+      title: '連接之前 (BT)',
       wake: '喚醒裝置：打開充電盒的蓋子，或按一下按鈕。',
       close: '關閉 IQOS 應用程式。裝置同一時間只接受一個連線。',
       pair: '第一次連接時，系統會要求配對，請允許。',

@@ -18,7 +18,7 @@ export const zhHans = {
     demoLead: '手边没有设备？选择一个型号，用模拟设备试试。',
     demoTile: '试用模拟的 {{model}}',
     before: {
-      title: '连接之前',
+      title: '连接之前 (BT)',
       wake: '唤醒设备：打开充电盒的盖子，或按一下按钮。',
       close: '关闭 IQOS 应用。设备同一时间只接受一个连接。',
       pair: '第一次连接时，系统会请求配对，请允许。',

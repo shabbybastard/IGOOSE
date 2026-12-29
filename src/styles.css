@@ -365,20 +365,19 @@ main:focus {
 }
 
 /*
- * The language switch. Set in the system's own face: it lists every language
- * under its own name, and no one language's font holds them all.
+ * The language switch. Compact in the page's face; each CJK name below uses
+ * its own bundled face so every option can be read where it is listed.
  */
 .language {
-  /* May give way on a narrow screen: a long state beside it must not push it off the edge. */
-  flex: 0 1 auto;
-  min-width: 3.5em;
+  flex: 0 0 auto;
+  min-width: 0;
   height: 28px;
   max-width: 9.5em;
   padding: 0 6px;
   border: 1px solid var(--line-strong);
   background: var(--void);
   color: var(--mute);
-  font: 400 16px / 1 var(--sans);
+  font: 400 13px / 1 var(--sans);
 }
 
 /* Each language name speaks in its own script's bundled face, where needed. */
@@ -1074,7 +1073,6 @@ button.model-tile:hover {
   border: 1px solid var(--line-strong);
   background: var(--void);
   color: var(--ink);
-  font-size: 16px;
 }
 
 .inline-form input::placeholder {
@@ -1440,22 +1438,36 @@ button.model-tile:hover {
   }
 }
 
+@media (pointer: coarse) {
+  /* Keep iOS from zooming the page when a field takes focus. */
+  .language,
+  .inline-form input {
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 559px) {
   .bar {
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+    height: auto;
+    min-height: 56px;
+    padding-top: 6px;
+    padding-bottom: 6px;
   }
 
   .bar-device {
     display: none;
   }
 
-  .bar {
-    gap: 6px;
+  .brand,
+  .pill,
+  .language {
+    flex: 0 0 auto;
   }
 
   .language {
-    max-width: 5.2em;
-    min-width: 0;
+    max-width: none;
   }
 
   .device-hero {

@@ -237,6 +237,16 @@ for (const locale of ['en', 'de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 
     await expect(page.locator('main[data-mounted]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await pastTheEdge(page), 'on the start page').toEqual([]);
+    const languageFits = await page.evaluate(() => {
+      const select = document.getElementById('language') as HTMLSelectElement;
+      const style = getComputedStyle(select);
+      const context = document.createElement('canvas').getContext('2d');
+      if (context === null) return true;
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const text = select.options[select.selectedIndex]?.textContent ?? '';
+      return select.getBoundingClientRect().width >= context.measureText(text).width + 16;
+    });
+    expect(languageFits, 'language switch text is not clipped').toBe(true);
 
     await page.locator('#demo-button').click();
     await expect(page.locator('#title-state')).toHaveAttribute('data-state', 'ready');

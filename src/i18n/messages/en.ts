@@ -17,7 +17,7 @@ export const en = {
     demoLead: 'No device at hand? Pick a model to try it simulated.',
     demoTile: 'Try a simulated {{model}}',
     before: {
-      title: 'Before you connect',
+      title: 'Before you connect (BT)',
       wake: 'Wake the device: open the charger lid, or press its button.',
       close: 'Close the IQOS app. The device accepts one connection at a time.',
       pair: 'The first time, your system asks to pair. Accept it.',

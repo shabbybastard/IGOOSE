@@ -1,6 +1,6 @@
 {
   "name": "igoose",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "IGOOSE is a fork of Sphere: browser control panel for IQOS devices over USB HID and Web Bluetooth",
   "license": "GPL-3.0-only",

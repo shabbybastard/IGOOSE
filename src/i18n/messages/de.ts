@@ -21,7 +21,7 @@ export const de = {
     demoLead: 'Kein Gerät zur Hand? Wähle ein Modell und teste es simuliert.',
     demoTile: 'Simuliertes {{model}} testen',
     before: {
-      title: 'Bevor du dich verbindest',
+      title: 'Bevor du dich verbindest (BT)',
       wake: 'Wecke das Gerät: Öffne den Deckel des Pocket Chargers oder drücke seine Taste.',
       close: 'Schließe die IQOS App. Das Gerät akzeptiert immer nur eine Verbindung.',
       pair: 'Beim ersten Mal fragt dein System nach der Kopplung. Bestätige sie.',

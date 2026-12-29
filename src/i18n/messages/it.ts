@@ -20,7 +20,7 @@ export const it = {
     demoLead: 'Non hai un dispositivo a portata di mano? Scegli un modello e provalo simulato.',
     demoTile: 'Prova un {{model}} simulato',
     before: {
-      title: 'Prima di collegare',
+      title: 'Prima di collegare (BT)',
       wake: 'Riattiva il dispositivo: apri lo sportello del caricatore o premi il suo pulsante.',
       close: "Chiudi l'app IQOS. Il dispositivo accetta una sola connessione alla volta.",
       pair: "La prima volta il sistema chiede l'abbinamento. Accettalo.",

@@ -20,7 +20,7 @@ export const sr = {
     demoLead: 'Nemaš uređaj pri ruci? Izaberi model i isprobaj ga simulirano.',
     demoTile: 'Isprobaj simulirani {{model}}',
     before: {
-      title: 'Pre povezivanja',
+      title: 'Pre povezivanja (BT)',
       wake: 'Probudi uređaj: otvori poklopac džepnog punjača ili pritisni njegovo dugme.',
       close: 'Zatvori IQOS aplikaciju. Uređaj prihvata samo jednu vezu odjednom.',
       pair: 'Prvi put će tvoj sistem tražiti uparivanje. Prihvati ga.',
