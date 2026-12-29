@@ -378,8 +378,9 @@ Pushing to `main` runs the checks in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml), builds the production
 site with [`vite.config.ts`](vite.config.ts), and publishes `dist/` to
 GitHub Pages from [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
-In the repository's Pages settings, choose **GitHub Actions** as the source
-once. `.node-version` and the `packageManager` field pin Node.js and pnpm.
+The workflow asks `configure-pages` to enable the Pages site with the GitHub
+Actions source when it is not configured yet. `.node-version` and the
+`packageManager` field pin Node.js and pnpm.
 
 The build uses a relative Vite base (`./`), so the same `dist/` works at a
 user site root or under a project path such as
