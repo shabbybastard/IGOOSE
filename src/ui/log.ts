@@ -22,13 +22,14 @@ export function wireText(lines: readonly WireLine[]): string {
 
 /**
  * What was done and what went over the air: the commands the controls ran
- * with their output, then the frames. Nothing here identifies the owner; the
- * serial number is never read.
+ * with their output, then the frames. Over Bluetooth the serial number is
+ * hidden by the browser; over USB the charger serial can appear in the info
+ * and frames, so review a log before sharing it.
  */
 export function sessionLog(state: Pick<AppState, 'console' | 'wire'>, version: string): string {
   const commands = state.console.map((line) => line.text).join('\n');
   return [
-    `Sphere ${version} session log`,
+    `IGOOSE ${version} session log`,
     '',
     '== Commands ==',
     commands === '' ? '(none)' : commands,

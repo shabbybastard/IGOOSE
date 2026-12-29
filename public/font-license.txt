@@ -1,47 +1,55 @@
-Fonts shipped with Sphere, and their licence
+Fonts shipped with IGOOSE, and their licences
 =======================================================================
 
-1. Doto
-   Copyright 2024-2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
+All files live in src/assets/fonts/ and are served from the same page.
+
+1. OpenMono
+   Files: openmono-regular.woff2, openmono-semibold.woff2
+   Source: https://github.com/anomalyco/openmono
+   Copyright (c) 2026, Anomaly.
+   Built on Iosevka (https://github.com/be5invis/Iosevka):
+     Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
+     Copyright (c) 2025, Ahmed Hatem (https://github.com/ahatem)
 
 2. Instrument Sans
-   Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+   File: instrument-sans-latin-wght.woff2
+   Source: https://github.com/Instrument/instrument-sans
+   Copyright 2022 The Instrument Sans Project Authors
 
-3. Sphere Dots (JA, ZH-HANS, ZH-HANT, KO, RU)
-   Made for Sphere from Fusion Pixel 12px: each keeps only the characters
-   the page needs in that language and has every pixel redrawn as a round
-   dot.
-   Fusion Pixel: Copyright (c) 2022, TakWolf (https://takwolf.com).
-   Fusion Pixel is itself put together from:
-     Ark Pixel   Copyright (c) 2021, TakWolf (https://takwolf.com).
-     Cubic 11    Copyright(c) 2005 M+ FONTS PROJECT
-                 Copyright (C) 2002-2004 COZ
-     Galmuri     Copyright (c) 2019-2025 Lee Minseo (quiple@quiple.dev)
-
-4. Sphere Text (JA, ZH-HANS, ZH-HANT, KO)
-   Made for Sphere from Noto Sans JP, Noto Sans SC, Noto Sans TC and
-   Noto Sans KR: only the characters the page needs in that language, and
-   only the weights from 400 to 600.
-   Each: (c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font
+3. Sphere Text (JA, ZH-HANS, ZH-HANT, KO)
+   Files: text-ja.woff2, text-zh-hans.woff2, text-zh-hant.woff2, text-ko.woff2
+   Made from Noto Sans JP, Noto Sans SC, Noto Sans TC and Noto Sans KR,
+   pinned in Google Fonts
+   (https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl;
+   upstream project https://github.com/notofonts/noto-cjk): only the
+   characters the page needs in that language, and only the weights from 400
+   to 600.
+   Copyright (c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font
    Name 'Source'.
 
-5. Sphere Text (RU)
-   Made for Sphere from Geist in the same way.
-   Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+4. Sphere Text (RU, SR)
+   Files: text-ru.woff2, text-sr.woff2
+   Made from Geist, pinned in Google Fonts
+   (https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/geist;
+   upstream project https://github.com/vercel/geist-font) in the same way.
+   Copyright 2024 The Geist Project Authors
 
 All are licensed under the SIL Open Font License 1.1, reproduced below. The
-fonts made for Sphere are Modified Versions in that licence's terms: they are
+fonts derived for the Sphere Text faces are Modified Versions in that licence's terms: they are
 distributed under the same licence and carry names of their own.
 
 =======================================================================
 
-Copyright 2024-2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
-Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+Copyright (c) 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
+Copyright (c) 2025, Ahmed Hatem (https://github.com/ahatem)
+Copyright (c) 2026, Anomaly
+Copyright 2022 The Instrument Sans Project Authors
+Copyright (c) 2014-2021 Adobe (http://www.adobe.com/)
+Copyright 2024 The Geist Project Authors
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
+https://openfontlicense.org
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

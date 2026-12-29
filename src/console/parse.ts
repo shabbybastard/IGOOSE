@@ -22,6 +22,7 @@ export type Command =
   | { readonly name: 'autostart'; readonly action: ToggleAction }
   | { readonly name: 'smartgesture'; readonly enabled: boolean }
   | { readonly name: 'flexbattery'; readonly mode?: FlexBatteryMode; readonly pause?: boolean }
+  | { readonly name: 'register'; readonly address: number; readonly register: number }
   | { readonly name: 'device'; readonly action: DeviceAction }
   | { readonly name: 'connect'; readonly target: ConnectTarget }
   | { readonly name: 'demo'; readonly model?: DeviceModel }
@@ -33,6 +34,7 @@ export type ConnectTarget =
   | { readonly kind: 'choose' }
   | { readonly kind: 'all' }
   | { readonly kind: 'last' }
+  | { readonly kind: 'usb' }
   | { readonly kind: 'label'; readonly label: string };
 
 export type DeviceAction =
@@ -70,6 +72,7 @@ export const COMMAND_NAMES: readonly string[] = [
   'model',
   'quit',
   'refresh',
+  'register',
   'smartgesture',
   'unlock',
   'version',
@@ -93,7 +96,6 @@ export function parseCommand(line: string): Command | null {
     case 'lock':
     case 'unlock':
     case 'findmyiqos':
-      return { name };
     case 'version':
     case 'info':
     case 'disconnect':
@@ -103,6 +105,7 @@ export function parseCommand(line: string): Command | null {
       return { name };
     case 'exit':
     case 'quit':
+      if (rest.length > 0) throw usageError('Usage: exit');
       return { name: 'exit' };
     case 'brightness':
       return parseBrightness(rest);
@@ -116,6 +119,8 @@ export function parseCommand(line: string): Command | null {
       return { name, enabled: parseSmartGesture(rest) };
     case 'flexbattery':
       return parseFlexbattery(rest);
+    case 'register':
+      return parseRegister(rest);
     case 'device':
       return { name, action: parseDevice(rest) };
     case 'connect':
@@ -244,9 +249,10 @@ function parseDevice(args: readonly string[]): DeviceAction {
       if (label !== undefined) throw usageError('Usage: device list');
       return { kind: 'list' };
     case 'save':
+      if (label === undefined) throw usageError('Usage: device save <label>');
       // The one mistake a control can make here: a label typed in two words.
-      if (label === undefined || extra.length > 0) {
-        throw usageError('Usage: device save <label>', { key: 'error.saveUsage' });
+      if (extra.length > 0) {
+        throw usageError('The label must not contain spaces', { key: 'error.saveUsage' });
       }
       return { kind: 'save', label };
     case 'remove':
@@ -259,14 +265,29 @@ function parseDevice(args: readonly string[]): DeviceAction {
 
 function parseConnect(args: readonly string[]): Command {
   const [target, ...extra] = args;
-  if (extra.length > 0) throw usageError('Usage: connect [label|--last|--all]');
+  if (extra.length > 0) throw usageError('Usage: connect [label|--last|--all|usb]');
   if (target === undefined) return { name: 'connect', target: { kind: 'choose' } };
   if (target === '--all') return { name: 'connect', target: { kind: 'all' } };
   if (target === '--last') return { name: 'connect', target: { kind: 'last' } };
+  if (target.toLowerCase() === 'usb') return { name: 'connect', target: { kind: 'usb' } };
   if (target.startsWith('-')) {
-    throw usageError(`Invalid option: ${target}. Use a saved label, --last or --all`);
+    throw usageError(`Invalid option: ${target}. Use a saved label, --last, --all or usb`);
   }
   return { name: 'connect', target: { kind: 'label', label: target } };
+}
+
+function parseRegister(args: readonly string[]): Command {
+  const [addressText, registerText, ...extra] = args;
+  if (addressText === undefined || registerText === undefined || extra.length > 0) {
+    throw usageError('Usage: register <address> <register>');
+  }
+  if (!/^[0-9a-fA-F]{2}$/.test(addressText) || !/^[0-9a-fA-F]{1,3}$/.test(registerText)) {
+    throw usageError('Usage: register <address> <register> (hex, e.g. register C0 81)');
+  }
+  const address = Number.parseInt(addressText, 16);
+  const register = Number.parseInt(registerText, 16);
+  if (register > 0x3ff) throw usageError(`Register out of range: ${registerText}`);
+  return { name: 'register', address, register };
 }
 
 function parseDemo(args: readonly string[]): Command {

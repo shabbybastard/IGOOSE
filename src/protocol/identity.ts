@@ -74,15 +74,11 @@ export function parseProductNumber(frame: Uint8Array, kind: ComponentKind): stri
 export const LOAD_TELEMETRY = extendedFrame(0xc9, 0x10, [0x01, 0x01]);
 /** Extended read of the raw device clock. */
 export const LOAD_DEVICE_TIME = extendedFrame(0xc0, 0x10, [0x00, 0x04]);
-/** Classic read `0x084`, the frame the CLI decodes as battery voltage. */
-export const LOAD_LIFE_DATA = classicFrame(0xc0, 0x00, 0x21);
-
 /** The diagnostic read sequence, in the order the CLI sends it. */
 export const DIAGNOSIS_COMMANDS: readonly Uint8Array[] = [
   LOAD_TELEMETRY,
   LOAD_DEVICE_TIME,
   LOAD_TELEMETRY,
-  LOAD_LIFE_DATA,
 ];
 
 const TELEMETRY_RECORD_SIZE = 8;
@@ -92,9 +88,11 @@ const TAG_DAY_COUNTER = 0x17;
 /**
  * Diagnostic data.
  *
- * `puffCount`, `daysUsed` and `batteryVoltage` use the CLI's decoding of
- * these frames. Upstream treats that interpretation as unverified, so the raw
- * records are kept alongside for anyone who wants to check.
+ * `puffCount` and `daysUsed` use the CLI's decoding of these frames.
+ * Upstream treats that interpretation as unverified, so the raw records are
+ * kept alongside for anyone who wants to check. Battery voltage comes from
+ * the documented battery registers instead of register 0x84, whose meaning
+ * differs by model.
  */
 export interface Diagnosis {
   readonly puffCount?: number;
@@ -120,7 +118,6 @@ export function applyDiagnosisFrame(current: Diagnosis, frame: Uint8Array): Diag
     return current;
   }
 
-  if (isLifeData(frame)) return { ...current, batteryVoltage: parseBatteryVoltage(frame) };
   return current;
 }
 
@@ -143,18 +140,6 @@ function applyTelemetry(current: Diagnosis, payload: Uint8Array): Diagnosis {
     ...(puffCount === undefined ? {} : { puffCount }),
     ...(daysUsed === undefined ? {} : { daysUsed }),
   };
-}
-
-function isLifeData(frame: Uint8Array): boolean {
-  return ((frame[2] ?? 0) & 3) === 0 && frame[3] === 0x21;
-}
-
-/** Decode the life-data frame as volts, the way the CLI does. */
-export function parseBatteryVoltage(frame: Uint8Array): number {
-  if (frame.length < 7 || !isLifeData(frame)) {
-    throw decodeError('invalid battery voltage frame');
-  }
-  return u16le(frame, 5) / 1000;
 }
 
 // ── Battery characteristic ──────────────────────────────────────────────────

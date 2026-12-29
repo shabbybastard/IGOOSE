@@ -4,14 +4,19 @@ import type { AppState, ConsoleLine } from '../app/state';
 import type { Translate } from '../i18n/i18n';
 import { type MessageRef, render } from '../i18n/message';
 import type { MessageKey } from '../i18n/messages/en';
-import { modelLabel } from '../protocol/model';
 import { byId, h, redraw } from './dom';
 import { bindLanguage, dropLanguageParameter } from './language';
-import { createStage } from './dots';
+import { STILL_TIME, type Scene, createStage } from './dots';
 import { sessionLog } from './log';
 import { commitMemory, createPaneUi, resetPaneUi } from './pane-parts';
-import { devicePane, modelTiles, saveForm, savedDevices } from './panes';
-import { GLOBE_SIZE, globeScene } from './scenes';
+import { devicePane, modelName, modelTiles, saveForm, savedDevices } from './panes';
+import {
+  GOOSE_EGG_SECONDS,
+  GOOSE_ROWS,
+  GOOSE_STAGE_COLUMNS,
+  gooseEggScene,
+  gooseScene,
+} from './scenes';
 import { settingsPane } from './settings-pane';
 import { applyStaticText } from './static';
 
@@ -72,7 +77,7 @@ function titleDevice(state: AppState, t: Translate): string {
   const device = state.device;
   if (device === null) return t('bar.notConnected');
   const label = device.label === undefined ? '' : ` [${device.label}]`;
-  const model = modelLabel(device.model);
+  const model = modelName(t, device.model);
   return `${device.kind === 'simulated' ? t('bar.simulated', { model }) : model}${label}`;
 }
 
@@ -90,8 +95,8 @@ export function mount(app: App): void {
   const titleStateElement = byId('title-state');
   const supportNotice = byId('support-notice');
   const connectButton = byId('connect-button', HTMLButtonElement);
+  const connectUsbButton = byId('connect-usb-button', HTMLButtonElement);
   const connectAllButton = byId('connect-all-button', HTMLButtonElement);
-  const connectAllRow = byId('connect-all-row');
   const savedContainer = byId('saved-devices');
   const deviceContainer = byId('device-pane');
   const saveContainer = byId('save-pane');
@@ -101,9 +106,65 @@ export function mount(app: App): void {
 
   byId('version').textContent = app.version;
 
-  // Every picture on the page is a dot screen on one stage.
+  // Every picture on the page is a pixel screen on one stage.
   const stage = createStage();
-  byId('sphere').replaceChildren(stage.screen('globe', GLOBE_SIZE, GLOBE_SIZE, globeScene()).element);
+  const mascot = byId('mascot');
+  const GOOSE_CLICK_WINDOW_MS = 1500;
+  const GOOSE_STILL_ELAPSED = 2.6;
+  const GOOSE_STILL_MS = 2000;
+  let gooseClicks = 0;
+  let gooseClickTimer: ReturnType<typeof setTimeout> | null = null;
+  let gooseEggTimer: ReturnType<typeof setTimeout> | null = null;
+  let gooseEggAt: number | null = null;
+  let gooseTime = STILL_TIME;
+  const restingGoose = gooseScene();
+  const mascotScene: Scene = (column, row, time) => {
+    gooseTime = time;
+    if (gooseEggAt === null) return restingGoose(column, row, time);
+    const elapsed = time - gooseEggAt;
+    if (elapsed >= GOOSE_EGG_SECONDS) return restingGoose(column, row, time);
+    return gooseEggScene(elapsed)(column, row, time);
+  };
+  const mascotScreen = stage.screen('mascot', GOOSE_STAGE_COLUMNS, GOOSE_ROWS, mascotScene);
+  mascot.replaceChildren(mascotScreen.element);
+  const endGooseEgg = (): void => {
+    if (gooseEggTimer !== null) {
+      clearTimeout(gooseEggTimer);
+      gooseEggTimer = null;
+    }
+    gooseEggAt = null;
+    delete mascot.dataset['egg'];
+    mascotScreen.show(mascotScene);
+  };
+  const resetGooseClicks = (): void => {
+    if (gooseClickTimer !== null) {
+      clearTimeout(gooseClickTimer);
+      gooseClickTimer = null;
+    }
+    gooseClicks = 0;
+  };
+  /// The dataset hook is for tests and styling; the stage paints the frames.
+  const startGooseEgg = (): void => {
+    resetGooseClicks();
+    gooseEggAt = gooseTime - (stage.reducedMotion ? GOOSE_STILL_ELAPSED : 0);
+    mascot.dataset['egg'] = 'puffing';
+    mascotScreen.paint(gooseTime);
+    // The scene clock stops under reduced motion, so the egg ends on wall time.
+    gooseEggTimer = setTimeout(endGooseEgg, stage.reducedMotion ? GOOSE_STILL_MS : GOOSE_EGG_SECONDS * 1000);
+  };
+  mascot.addEventListener('click', () => {
+    if (gooseEggAt !== null) return;
+    gooseClicks++;
+    if (gooseClickTimer !== null) {
+      clearTimeout(gooseClickTimer);
+      gooseClickTimer = null;
+    }
+    if (gooseClicks < 3) {
+      gooseClickTimer = setTimeout(resetGooseClicks, GOOSE_CLICK_WINDOW_MS);
+      return;
+    }
+    startGooseEgg();
+  });
   stage.start();
 
   const wide = typeof matchMedia === 'function' && matchMedia(WIDE_LAYOUT).matches;
@@ -115,16 +176,23 @@ export function mount(app: App): void {
     const restore = (): void => {
       setTimeout(() => say('device.copyLog'), 1800);
     };
-    navigator.clipboard.writeText(sessionLog(app.store.get(), app.version)).then(
-      () => {
+    const failed = (): void => {
+      say('device.copyFailed');
+      restore();
+    };
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+    if (clipboard === undefined || typeof clipboard.writeText !== 'function') {
+      failed();
+      return;
+    }
+    try {
+      void clipboard.writeText(sessionLog(app.store.get(), app.version)).then(() => {
         say('device.copied');
         restore();
-      },
-      () => {
-        say('device.copyFailed');
-        restore();
-      },
-    );
+      }, failed);
+    } catch {
+      failed();
+    }
   });
 
   // ── Toasts ────────────────────────────────────────────────────────────────
@@ -134,11 +202,12 @@ export function mount(app: App): void {
   /** Id of the newest console line when a control was pressed, or `null`. */
   let reportFrom: number | null = null;
 
-  const toast = (text: string, tone: 'out' | 'error'): void => {
-    const item = h('p', { class: `toast ${tone}` }, text);
-    toasts.replaceChildren(item);
+  const showToasts = (items: readonly { readonly text: string; readonly tone: 'out' | 'error' }[]): void => {
+    if (items.length === 0) return;
+    const elements = items.map(({ text, tone }) => h('p', { class: `toast ${tone}` }, text));
+    toasts.replaceChildren(...elements);
     setTimeout(() => {
-      if (item.parentNode === toasts) item.remove();
+      for (const item of elements) if (item.parentNode === toasts) item.remove();
     }, TOAST_MS);
   };
 
@@ -152,13 +221,38 @@ export function mount(app: App): void {
     const from = reportFrom;
     reportFrom = null;
     if (from === null) return;
-    const fresh = lines.filter(
-      (line) => line.id > from && line.tone !== 'input' && line.text !== '' && !aboutLanguage(line),
+    const fresh = lines.filter((line) => line.id > from);
+    // Input echoes split queued commands. A command that answered on one line
+    // gets its toast; a list or a diagnosis stays quiet.
+    const segments: ConsoleLine[][] = [];
+    let current: ConsoleLine[] = [];
+    for (const line of fresh) {
+      if (line.tone === 'input') {
+        if (current.length > 0) segments.push(current);
+        current = [];
+        continue;
+      }
+      if (line.text === '' || aboutLanguage(line)) continue;
+      current.push(line);
+    }
+    if (current.length > 0) segments.push(current);
+
+    const picked = new Map<number, ConsoleLine>();
+    for (const line of fresh) {
+      if (line.tone === 'error' && line.text !== '' && !aboutLanguage(line)) picked.set(line.id, line);
+    }
+    for (const segment of segments) {
+      if (segment.length === 1) {
+        picked.set(segment[0]!.id, segment[0]!);
+      } else if (segment.length === 2 && segment.some((line) => line.tone !== 'out')) {
+        for (const line of segment) picked.set(line.id, line);
+      }
+    }
+    showToasts(
+      [...picked.values()]
+        .sort((a, b) => a.id - b.id)
+        .map((line) => ({ text: said(line), tone: line.tone === 'error' ? ('error' as const) : ('out' as const) })),
     );
-    const failure = fresh.find((line) => line.tone === 'error');
-    const [only] = fresh;
-    if (failure !== undefined) toast(said(failure), 'error');
-    else if (fresh.length === 1 && only !== undefined) toast(said(only), 'out');
   };
 
   /** The button most recently clicked inside the page's main region. */
@@ -197,25 +291,25 @@ export function mount(app: App): void {
     const state = app.store.get();
     languageSelect.value = state.i18n.locale;
     const failure = state.console.find((line) => line.id > newest && line.tone === 'error' && aboutLanguage(line));
-    if (failure !== undefined) toast(said(failure), 'error');
+    if (failure !== undefined) showToasts([{ text: said(failure), tone: 'error' }]);
   });
 
   connectButton.addEventListener('click', () => run('connect'));
+  connectUsbButton.addEventListener('click', () => run('connect usb'));
   connectAllButton.addEventListener('click', () => run('connect --all'));
-  const connectControls: HTMLElement[] = [connectButton, connectAllButton];
 
   // The simulator's controls exist only in builds that carry the simulator.
   // They carry the same attribute as the words in index.html, so they are
   // filled, and filled again when the language changes, along with those.
   const tiles = byId('model-tiles');
+  let demoButton: HTMLButtonElement | null = null;
   if (app.canSimulate) {
-    const demoButton = h('button', {
+    demoButton = h('button', {
       class: 'button',
       attrs: { type: 'button', id: 'demo-button', 'data-i18n': 'page.demo' },
       on: { click: () => run('demo') },
     });
     connectButton.after(demoButton);
-    connectControls.push(demoButton);
     tiles.before(h('p', { class: 'card-lead', attrs: { 'data-i18n': 'page.demoLead' } }));
   }
 
@@ -236,35 +330,51 @@ export function mount(app: App): void {
       redraw(tiles, modelTiles(stage, app.canSimulate ? run : null, t));
     }
 
-    if (changed(state, previous, ['phase', 'i18n'])) {
+    if (changed(state, previous, ['phase', 'i18n', 'connectingTransport'])) {
       intro.hidden = connected;
       workspace.hidden = !connected;
       if (!connected && changed(state, previous, ['phase'])) resetPaneUi(ui);
-
-      const connecting = state.phase === 'connecting';
-      connectButton.textContent = t(connecting ? 'page.connecting' : 'page.connect');
-      for (const control of connectControls) {
-        control.setAttribute('aria-disabled', String(connecting));
-      }
-      // Moving between the intro and the workspace removes whatever had
-      // focus, so start at the top of the view that just appeared.
-      if (previous !== null && previous.phase !== state.phase && (connected || previous.phase === 'connected')) {
-        main.focus({ preventScroll: true });
-        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
-      }
     }
 
     // A command is starting: readings that differ from now on are news.
     if (previous !== null && previous.busy === 0 && state.busy > 0) commitMemory(ui.memory);
 
-    if (changed(state, previous, ['support', 'i18n'])) {
-      const notice = SUPPORT_NOTICE[state.support];
+    if (changed(state, previous, ['support', 'hidSupport', 'i18n', 'phase', 'connectingTransport'])) {
+      const notices: string[] = [];
+      const bluetoothNotice = SUPPORT_NOTICE[state.support];
+      if (bluetoothNotice !== null) notices.push(t(bluetoothNotice));
+      if (state.hidSupport === 'unsupported') notices.push(t('error.noWebHid'));
+      else if (state.hidSupport === 'insecure') notices.push(t('error.insecureUsb'));
       supportNotice.textContent =
-        notice === null ? '' : `${t(notice)}${app.canSimulate ? t('notice.simulatorStillWorks') : ''}`;
-      supportNotice.hidden = state.support === 'ok';
-      connectButton.hidden = state.support !== 'ok';
-      connectAllButton.hidden = state.support !== 'ok';
-      connectAllRow.hidden = state.support !== 'ok';
+        notices.length === 0
+          ? ''
+          : `${notices.join(' ')}${app.canSimulate ? t('notice.simulatorStillWorks') : ''}`;
+      supportNotice.hidden = notices.length === 0;
+
+      const connecting = state.phase === 'connecting';
+      connectButton.textContent = t(state.connectingTransport === 'ble' ? 'page.connecting' : 'page.connect');
+      connectUsbButton.textContent = t(
+        state.connectingTransport === 'usb' ? 'page.connecting' : 'page.connectUsb',
+      );
+      connectButton.disabled = connecting || state.support !== 'ok';
+      connectAllButton.disabled = connecting || state.support !== 'ok';
+      connectUsbButton.disabled = connecting || state.hidSupport !== 'ok';
+      if (demoButton !== null) demoButton.disabled = connecting;
+    }
+
+    if (previous !== null && previous.phase !== state.phase) {
+      const movedView = connected || previous.phase === 'connected';
+      if (movedView) {
+        // Moving between the intro and the workspace removes whatever had
+        // focus, so start at the top of the view that just appeared.
+        main.focus({ preventScroll: true });
+        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+      } else if (previous.phase === 'connecting' && state.phase === 'idle') {
+        // The button pressed to connect was disabled during the attempt, so
+        // give focus back to it instead of leaving it on <body>.
+        const target = previous.connectingTransport === 'usb' ? connectUsbButton : connectButton;
+        (target.disabled ? main : target).focus({ preventScroll: true });
+      }
     }
 
     if (changed(state, previous, ['phase', 'device', 'busy', 'finding', 'i18n'])) {
@@ -275,7 +385,7 @@ export function mount(app: App): void {
       workspace.dataset['finding'] = String(state.finding);
     }
 
-    if (changed(state, previous, ['book', 'phase', 'i18n'])) {
+    if (changed(state, previous, ['book', 'phase', 'i18n', 'support', 'connectingTransport'])) {
       redraw(savedContainer, connected ? [] : savedDevices(state, run));
     }
     // The save form lives outside the device pane so that a reading arriving

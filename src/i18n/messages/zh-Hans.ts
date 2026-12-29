@@ -9,10 +9,12 @@ import type { Messages } from './en';
 export const zhHans = {
   page: {
     skip: '跳到控制区',
-    lede: '在此页面通过蓝牙设置 IQOS ILUMA。无需账号，无需应用，任何数据都不会离开你的浏览器。',
-    connect: '连接设备',
+    mascot: 'IGOOSE 鹅',
+    lede: '通过 USB 或蓝牙在此页面设置 IQOS ILUMA。无需账号、无需应用，任何数据都不会离开浏览器。',
+    connect: '连接 (BT)',
+    connectUsb: '连接 (USB)',
     connecting: '正在连接',
-    demo: '试用模拟设备',
+    demo: '模拟器',
     demoLead: '手边没有设备？选择一个型号，用模拟设备试试。',
     demoTile: '试用模拟的 {{model}}',
     before: {
@@ -27,8 +29,8 @@ export const zhHans = {
     privacy: {
       title: '哪些内容留在此页面',
       everything: '全部。此页面的安全策略禁止网络请求，所以任何内容都无法发送出去。',
-      labels: '已保存的设备标签和你选择的语言只存放在此浏览器的存储中。',
-      serial: '从不读取序列号。浏览器会拦截它，Sphere 也不需要它。',
+      labels: '已保存的设备标签、上次连接的蓝牙设备和你选择的语言只存放在此浏览器的存储中。',
+      serial: '通过蓝牙时，浏览器会隐藏序列号。通过 USB 时会读取充电器的序列号并显示在详情中；不会保存。',
     },
     matrix: {
       title: '各型号支持的功能',
@@ -46,13 +48,13 @@ export const zhHans = {
     deviceHeading: '设备',
     settingsHeading: '设置',
     credits: {
-      software: 'Sphere 是采用 GPL-3.0 许可的自由软件，基于',
+      forkBefore: ' 是 ',
+      forkAfter: ' 的分支，采用 GPL-3.0 许可的自由软件，基于',
       and: 'crate 和',
       trademark: '构建。与 Philip Morris International 无关联；IQOS 是其商标。',
-      typefaces:
-        '字体：Doto、Instrument Sans、Fusion Pixel、Noto Sans 和 Geist，均采用 SIL Open Font License 1.1。',
+      typefaces: '字体：OpenMono、Instrument Sans 和 Sphere Text，均采用 SIL Open Font License 1.1。',
       licences: '字体许可',
-      drawings: '。设备图画由 Sphere 自行绘制。',
+      drawings: '设备的像素画由 IGOOSE 根据官方 IQOS 产品图片自行绘制。',
     },
   },
   bar: {
@@ -70,7 +72,7 @@ export const zhHans = {
   notice: {
     unsupported:
       '此浏览器没有 Web Bluetooth，无法连接设备。请在电脑或 Android 上使用 Chrome、Edge 或 Opera。在 iPhone 或 iPad 上请使用 Bluefy。',
-    insecure: '蓝牙只能在安全页面上使用。请通过 HTTPS 或 localhost 打开 Sphere。',
+    insecure: '蓝牙只能在安全页面上使用。请通过 HTTPS 或 localhost 打开 IGOOSE。',
     simulatorStillWorks: '模拟设备在这里仍然可用。',
   },
   field: {
@@ -85,8 +87,10 @@ export const zhHans = {
     artUnknown: '电量未读取',
     artLevel: '电量 {{level}}%',
     bluetooth: '蓝牙',
+    usb: 'USB',
     simulated: '模拟',
     simulatedNote: '这是模拟设备，不会发送任何信号。',
+    unknownModel: '未知型号',
     chooseModel: '从名称“{{name}}”看不出这是哪个型号。请选择型号以启用它的设置：',
     refresh: '刷新',
     readDiagnosis: '读取诊断',
@@ -97,13 +101,21 @@ export const zhHans = {
     serialNone: '无',
     unverified: '未经验证的读数',
     unverifiedNote: '* 按 iqos CLI 的方式解码。上游项目尚未确认这些数字测量的是什么。',
-    logNote: '要报告问题？会话日志记录了每个控件发送的内容和返回的每一帧。',
+    logNote: '要报告问题？会话日志记录了每个控件发送的内容和返回的每一帧。分享前请检查：USB 帧可能包含设备标识符。',
     copyLog: '复制会话日志',
     copied: '已复制',
     copyFailed: '复制失败',
     saveAs: '将此设备保存为',
     save: '保存',
     labelPlaceholder: '标签',
+    components: {
+      title: '加热杆与充电盒',
+      case: '充电盒',
+      holder: '加热杆',
+      caseChip: '充电盒：{{model}}',
+      holderChip: '加热杆：{{model}}',
+      mixed: '加热杆与充电盒型号不同：设置以加热杆为准。',
+    },
     rows: {
       productNumber: '产品编号',
       stickFirmware: '主机固件',
@@ -200,6 +212,7 @@ export const zhHans = {
     missing: {
       unknownModel: '确定型号后才会显示设置。',
       notOn: '{{model}} 不支持：{{features}}。',
+      notOnHolder: '{{holder}} 加热杆不支持：{{features}}。',
       separator: '、',
       brightness: '亮度',
       vibration: '振动',
@@ -267,6 +280,7 @@ export const zhHans = {
   },
   error: {
     transport: '传输错误：{{detail}}',
+    timeout: '设备未及时响应',
     encode: '协议编码错误：{{detail}}',
     decode: '协议解码错误：{{detail}}',
     unsupported: '不支持的操作：{{detail}}',
@@ -276,13 +290,17 @@ export const zhHans = {
     notConnectedDemo: '未连接。请连接设备，或试用模拟设备。',
     alreadyConnected: '已经连接。请先断开连接。',
     connecting: '正在尝试连接。',
-    insecure: '蓝牙需要安全页面。请通过 HTTPS 或 localhost 打开 Sphere。',
+    insecure: '蓝牙需要安全页面。请通过 HTTPS 或 localhost 打开 IGOOSE。',
+    insecureUsb: 'USB 只能在安全页面上使用。请通过 HTTPS 或 localhost 打开此页面。',
+    noWebHid:
+      '此浏览器没有 WebHID。请在电脑上使用 Chrome、Edge 或 Opera。',
+    usbNotSaved: 'USB 设备不会保存。请使用 connect usb 从浏览器选择器连接。',
     noBluetooth:
       '此浏览器没有 Web Bluetooth。请在电脑或 Android 上使用 Chrome、Edge 或 Opera，或在 iPhone 或 iPad 上使用 Bluefy。',
     noneSelected: '没有选择设备。',
     blocked: '浏览器阻止了请求。请从按钮开始连接。',
     couldNotConnect: '无法连接（{{detail}}）。请唤醒设备并靠近它；如果 IQOS 应用正连接着设备，请关闭应用。',
-    simulatorMissing: '模拟设备只包含在 debug 构建中。',
+    simulatorMissing: '模拟设备不可用。',
     languageUnavailable: '无法加载 {{name}}。页面保持不变。',
     simulatedNotSaved: '模拟设备无法保存。',
     identifiesAs: '此设备自报为 {{model}}。',
@@ -294,6 +312,8 @@ export const zhHans = {
       empty: '标签不能为空',
       tooLong: '标签最多 {{max}} 个字符',
       characters: '标签只能使用字母、数字、“.”、“_”或“-”',
+      leadingDash: '标签不能以“-”开头',
+      usb: 'usb 是 USB 连接的保留字，不能用作标签',
       reserved: '{{label}} 是型号名，不能用作标签',
     },
   },

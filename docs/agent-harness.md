@@ -6,7 +6,7 @@ kept somewhere else.
 
 ## Layers
 
-1. **Orientation.** [AGENTS.md](../AGENTS.md): what Sphere is, a map, the
+1. **Orientation.** [AGENTS.md](../AGENTS.md): what IGOOSE is, a map, the
    commands, the boundaries. `CLAUDE.md` imports it, so there is one copy.
 2. **Knowledge.** [INDEX.md](INDEX.md) names the owner of each contract and
    the test that holds it.
@@ -15,7 +15,7 @@ kept somewhere else.
 4. **Fast feedback.** One Vitest file runs in well under a second:
    `pnpm exec vitest run tests/scp.test.ts`.
 5. **Definition of done.** `pnpm check`: typecheck, tests with coverage
-   thresholds, Playwright against both builds.
+   thresholds, Playwright against the built site.
 6. **Independent enforcement.** `.github/workflows/ci.yml` installs from the
    lockfile on a clean machine and runs `pnpm check`. A release waits for it.
 7. **Reproducible tools.** `.node-version` and the `packageManager` field pin
@@ -39,9 +39,10 @@ and its failure message arrives only when it is needed.
   shown exists, and every path named under a committed directory is there.
 
 `tests/boundaries.test.ts` holds what the README says about the source:
-Bluetooth from one file, the simulator switch read in one file, the page
-touched from `src/ui/` and the entry point only, no markup from text, no
-inline styles, no network call, no runtime dependencies.
+Bluetooth and WebHID from one file each, the simulator wired in the entry
+point without a build switch, the page touched from `src/ui/` and the entry
+point only, no markup from text, no inline styles, no network call, no
+runtime dependencies.
 
 What stays in prose is what a test cannot decide: which kind of evidence a
 claim rests on, and when a push is wanted.

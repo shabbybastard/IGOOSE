@@ -5,7 +5,7 @@
  * This is the only module that touches `navigator.bluetooth`.
  */
 import { copyBytes } from '../protocol/bytes';
-import { describeError, transportError } from '../protocol/errors';
+import { SphereError, describeError, transportError } from '../protocol/errors';
 import {
   BATTERY_CHARACTERISTIC_UUID,
   CORE_SERVICE_UUID,
@@ -31,11 +31,15 @@ import type {
 import { ScpSession, type ScpPort } from './session';
 
 const OPTIONAL_SERVICES = [CORE_SERVICE_UUID, DEVICE_INFO_SERVICE_UUID];
+/** Placeholder name used when the browser gave the device no name. */
+const UNNAMED_DEVICE = 'unnamed device';
 
 /** `gatt.connect()` can stay pending forever when the device is out of range. */
 const CONNECT_TIMEOUT_MS = 15_000;
 /** Budget for reaching a remembered device before falling back to the chooser. */
 const KNOWN_DEVICE_TIMEOUT_MS = 4_000;
+/** A GATT battery read must not hold the command queue forever. */
+const READ_TIMEOUT_MS = 5_000;
 
 export function createBluetoothGateway(): BluetoothGateway | null {
   if (typeof navigator === 'undefined') return null;
@@ -71,10 +75,13 @@ function chooserOptions(request: OpenRequest): RequestDeviceOptions {
   if (request.acceptAll === true) {
     return { acceptAllDevices: true, optionalServices: OPTIONAL_SERVICES };
   }
+  const knownName = request.known?.name.trim();
   const filters: BluetoothLEScanFilter[] =
     request.known === undefined
       ? [{ namePrefix: DEVICE_NAME_PREFIX }, { services: [CORE_SERVICE_UUID] }]
-      : [{ name: request.known.name }];
+      : knownName !== undefined && knownName !== '' && knownName !== UNNAMED_DEVICE
+        ? [{ name: knownName }, { services: [CORE_SERVICE_UUID] }]
+        : [{ services: [CORE_SERVICE_UUID] }];
   return { filters, optionalServices: OPTIONAL_SERVICES };
 }
 
@@ -108,14 +115,18 @@ async function openLink(
   };
   const onLost = (): void => report('the device closed the connection');
 
+  // One budget covers the whole handshake, not just gatt.connect().
+  const deadline = Date.now() + timeoutMs;
+  const step = <T>(promise: Promise<T>): Promise<T> =>
+    withTimeout(promise, Math.max(0, deadline - Date.now()), 'the device did not answer');
   try {
-    const server = await withTimeout(gatt.connect(), timeoutMs, 'the device did not answer');
-    const core = await server.getPrimaryService(CORE_SERVICE_UUID);
-    const battery = await core.getCharacteristic(BATTERY_CHARACTERISTIC_UUID);
-    const scp = await core.getCharacteristic(SCP_CHARACTERISTIC_UUID);
-    const info = await readDeviceInfo(server);
+    const server = await step(gatt.connect());
+    const core = await step(server.getPrimaryService(CORE_SERVICE_UUID));
+    const battery = await step(core.getCharacteristic(BATTERY_CHARACTERISTIC_UUID));
+    const scp = await step(core.getCharacteristic(SCP_CHARACTERISTIC_UUID));
+    const info = await step(readDeviceInfo(server));
 
-    const port = await openPort(scp);
+    const port = await step(openPort(scp));
     session = new ScpSession(port, hooks.onWire ? { onWire: hooks.onWire } : {});
     device.addEventListener('gattserverdisconnected', onLost);
     if (!gatt.connected) throw transportError('the device closed the connection');
@@ -123,10 +134,11 @@ async function openLink(
     return {
       kind: 'ble',
       id: device.id,
-      name: cleanDeviceText(device.name ?? '') || 'unnamed device',
+      name: cleanDeviceText(device.name ?? '') || UNNAMED_DEVICE,
       info,
       transport: session,
-      readBatteryLevel: async () => parseBatteryLevel(toBytes(await battery.readValue())),
+      readBatteryLevel: async () =>
+        parseBatteryLevel(toBytes(await withTimeout(battery.readValue(), READ_TIMEOUT_MS, 'the device did not answer'))),
       disconnect: () => {
         // Report first: hanging up fires `gattserverdisconnected`, and a
         // disconnect the user asked for should not read as the device's doing.
@@ -141,7 +153,7 @@ async function openLink(
     // be connecting, and `disconnect()` is what cancels that. A link left to
     // complete on its own would occupy the device's only connection.
     gatt.disconnect();
-    throw transportError(describeError(error), error);
+    throw error instanceof SphereError ? error : transportError(describeError(error), error);
   }
 }
 

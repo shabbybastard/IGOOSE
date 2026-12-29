@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a tag such as v0.2.0 publishes a GitHub Release for it, once the
 # tag is shown to name the version in package.json and every check passes.
-# The site itself is deployed by Cloudflare from main, not from here.
+# The site itself is deployed to GitHub Pages from main, not from here.
 on:
   push:
     tags:

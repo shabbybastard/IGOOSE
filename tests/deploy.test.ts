@@ -1,63 +1,80 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { UserConfig } from 'vite';
 import { describe, expect, it } from 'vitest';
-import viteConfig from '../vite.config';
+import viteConfig, { CSP } from '../vite.config';
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-interface WranglerConfig {
-  name?: string;
-  main?: string;
-  compatibility_date?: string;
-  assets?: { directory?: string };
-  routes?: { pattern?: string; custom_domain?: boolean }[];
-  workers_dev?: boolean;
-  preview_urls?: boolean;
-}
-
-/**
- * wrangler.jsonc is JSON plus comments. A JSON string cannot span lines, so
- * a line that starts with `//` is always a comment and never part of a value.
- */
-function wrangler(): WranglerConfig {
-  const json = read('wrangler.jsonc')
-    .split('\n')
-    .filter((line) => !line.trimStart().startsWith('//'))
-    .join('\n');
-  return JSON.parse(json) as WranglerConfig;
-}
-
-function productionOutDir(): string | undefined {
+function productionConfig(): UserConfig {
   if (typeof viteConfig !== 'function') throw new Error('vite.config.ts must export a function');
-  return (viteConfig({ command: 'build', mode: 'production' }) as UserConfig).build?.outDir;
+  return viteConfig({ command: 'build', mode: 'production' }) as UserConfig;
 }
 
-describe('what gets deployed', () => {
-  it('is the production build, never the debug one', () => {
-    const directory = wrangler().assets?.directory?.replace(/^\.\//, '');
-    expect(directory).toBe(productionOutDir());
-    expect(directory).not.toBe('dist-debug');
+describe('deployment', () => {
+  const workflow = read('.github/workflows/pages.yml');
+
+  it('ships only the production build, with the simulator in it', () => {
+    const built = productionConfig();
+    expect(built.build?.outDir).toBe('dist');
+    expect(workflow).toMatch(/^\s+run: pnpm build$/m);
+    expect(workflow).toMatch(/^\s+path: dist$/m);
   });
 
-  it('is files only: no Worker script runs in front of them', () => {
-    expect(wrangler().main).toBeUndefined();
+  it('runs on a push to main and can be started by hand', () => {
+    expect(workflow).toMatch(/^\s+branches:\n\s+- main$/m);
+    expect(workflow).toMatch(/^\s+workflow_dispatch:$/m);
   });
 
-  it('pins a compatibility date', () => {
-    expect(wrangler().compatibility_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  it('waits for the same checks as CI before deploying', () => {
+    expect(workflow).toMatch(/^\s+uses: \.\/\.github\/workflows\/ci\.yml$/m);
+    expect(workflow).toMatch(/^\s+needs: check$/m);
+  });
+
+  it('uses the GitHub Pages actions with the permissions they need', () => {
+    expect(workflow).toMatch(/^\s+pages: write$/m);
+    expect(workflow).toMatch(/^\s+id-token: write$/m);
+    expect(workflow).toMatch(/^\s+name: github-pages$/m);
+    expect(workflow).toMatch(/uses: actions\/configure-pages@[0-9a-f]{40} /);
+    expect(workflow).toMatch(/uses: actions\/upload-pages-artifact@[0-9a-f]{40} /);
+    expect(workflow).toMatch(/uses: actions\/deploy-pages@[0-9a-f]{40} /);
+  });
+
+  it('pins every action in the workflow to a commit', () => {
+    const uses = [...workflow.matchAll(/^\s+uses:\s+(\S+)/gm)].map((match) => match[1] ?? '');
+    expect(uses.length).toBeGreaterThan(0);
+    for (const action of uses) {
+      if (action.startsWith('./')) continue;
+      expect(action, action).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
+  });
+
+  it('has no leftovers from the previous host deployment', () => {
+    expect(existsSync(new URL('../wrangler.jsonc', import.meta.url))).toBe(false);
+    expect(existsSync(new URL('../public/_headers', import.meta.url))).toBe(false);
+  });
+
+  it('tells GitHub Pages not to run Jekyll', () => {
+    expect(existsSync(new URL('../public/.nojekyll', import.meta.url))).toBe(true);
   });
 });
 
-describe('where it is served', () => {
-  it('is one custom domain', () => {
-    expect(wrangler().routes).toEqual([{ pattern: 'sphere.h1ka.ru', custom_domain: true }]);
+describe('site addresses', () => {
+  it('uses a relative base, so a project page under /IGOOSE/ finds its assets', () => {
+    expect(productionConfig().base).toBe('./');
   });
 
-  it('has no second origin: no workers.dev address and no preview addresses', () => {
-    // Saved devices and Bluetooth permissions belong to an origin. A second
-    // address for the same site would be a second, separate copy of both.
-    expect(wrangler().workers_dev).toBe(false);
-    expect(wrangler().preview_urls).toBe(false);
+  it('serves the page and its files from the GitHub Pages project address', () => {
+    const page = read('index.html');
+    const meta = new Map<string, string>();
+    for (const [tag] of page.matchAll(/<meta\b[^>]*>/g)) {
+      const attribute = (name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+      const key = attribute('property') ?? attribute('name');
+      const content = attribute('content');
+      if (key !== undefined && content !== undefined) meta.set(key, content);
+    }
+    const origin = 'https://shabbybastard.github.io/IGOOSE/';
+    expect(meta.get('og:url')).toBe(origin);
+    expect(meta.get('og:image')).toBe(`${origin}social-preview.png`);
   });
 });
 
@@ -72,28 +89,34 @@ describe('the build environment', () => {
   });
 });
 
-describe('response headers', () => {
-  const rules = read('public/_headers');
+describe('the security policy in the page', () => {
+  const directives = (policy: string): Map<string, string> =>
+    new Map(
+      policy
+        .split(';')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => {
+          const [name = '', ...values] = part.split(/\s+/);
+          return [name, values.join(' ')];
+        }),
+    );
 
-  it('lets browsers keep the fingerprinted files for good', () => {
-    expect(rules).toMatch(/^\/assets\/\*\n {2}Cache-Control: public, max-age=31536000, immutable$/m);
+  it('is self-contained and forbids network requests', () => {
+    const policy = directives(CSP);
+    expect(policy.get('default-src')).toBe("'none'");
+    expect(policy.get('script-src')).toBe("'self'");
+    expect(policy.get('style-src')).toBe("'self'");
+    expect(policy.get('font-src')).toBe("'self'");
+    expect(policy.get('img-src')).toBe("'self' data:");
+    expect(policy.get('connect-src')).toBe("'none'");
+    expect(policy.get('base-uri')).toBe("'none'");
+    expect(policy.get('form-action')).toBe("'none'");
+    expect(policy.get('require-trusted-types-for')).toBe("'script'");
   });
 
-  it('keeps the page itself revalidated, so a new build is picked up', () => {
-    expect(rules).toMatch(/^\/\n {2}Cache-Control: public, max-age=0, must-revalidate, no-transform$/m);
-  });
-
-  it('tells the host not to rewrite the page on its way out', () => {
-    // Cloudflare's bot detection adds an inline script to HTML it proxies.
-    // The security policy refuses to run it, which shows as a console error
-    // on every visit. A response marked no-transform is left as it was built.
-    // Comments aside: only the lines that set a header.
-    const headers = (block: string): string[] => block.split('\n').filter((line) => line.startsWith('  '));
-    const split = rules.indexOf('\n/\n');
-    expect(split).toBeGreaterThan(0);
-    expect(headers(rules.slice(split)).join('\n')).toMatch(/no-transform/);
-    // Only the page: compressing scripts and styles is a transformation too.
-    expect(headers(rules.slice(0, split)).join('\n')).not.toMatch(/no-transform/);
+  it('leaves out frame-ancestors, which a meta tag cannot enforce', () => {
+    expect(directives(CSP).has('frame-ancestors')).toBe(false);
   });
 });
 
@@ -102,7 +125,6 @@ describe('link previews', () => {
   // It fetches them from outside, so every address must be a full one.
   const PICTURE = 'public/social-preview.png';
   const page = read('index.html');
-  const origin = `https://${wrangler().routes?.[0]?.pattern ?? ''}`;
 
   /** `content` of every <meta> in the page, by its `property` or `name`. */
   const meta = new Map<string, string>();
@@ -112,11 +134,6 @@ describe('link previews', () => {
     const content = attribute('content');
     if (key !== undefined && content !== undefined) meta.set(key, content);
   }
-
-  it('point at the one address the site is served from', () => {
-    expect(meta.get('og:url')).toBe(`${origin}/`);
-    expect(meta.get('og:image')).toBe(`${origin}/${PICTURE.replace('public/', '')}`);
-  });
 
   it('show a picture that ships with the site, at the size the page states', () => {
     const png = readFileSync(new URL(`../${PICTURE}`, import.meta.url));

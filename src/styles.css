@@ -1,20 +1,28 @@
 /*
- * Sphere: a control surface in black, white and dots.
+ * IGOOSE: a fork of Sphere. A control surface in black, white and pixels.
  *
  *   ink    white: text, and anything primary, selected or switched on
  *   mute   grey: notes and labels
  *   line   borders; every edge is square, nothing is rounded
  *   red    alarms and danger, and nothing else
  *
- * Doto, a dot-matrix face, sets every name, figure and label, in capitals.
- * Instrument Sans sets the sentences, which dots would make hard to read.
- * The pictures are dot matrices too (see ui/dots.ts), in the same white.
+ * OpenMono sets names, figures, labels and sentences. Languages whose
+ * script it does not cover fall back to the cut-down Sphere Text faces made
+ * by tools/fonts (see docs/fonts.md). The pictures are pixel art (see
+ * ui/dots.ts and ui/deviceSprites.ts), in the same white.
  */
 
 @font-face {
-  font-family: 'Doto';
-  src: url('./assets/fonts/doto-latin-full.woff2') format('woff2-variations');
-  font-weight: 100 900;
+  font-family: 'OpenMono';
+  src: url('./assets/fonts/openmono-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'OpenMono';
+  src: url('./assets/fonts/openmono-semibold.woff2') format('woff2');
+  font-weight: 600;
   font-display: swap;
 }
 
@@ -26,40 +34,23 @@
 }
 
 /*
- * Doto and Instrument Sans are Latin faces. Each language written in another
- * script brings two of its own, made by tools/fonts and holding only the
- * characters its dictionary uses (docs/fonts.md):
+ * OpenMono is the face of IGOOSE. It covers Latin (including German and
+ * Serbian diacritics) and Cyrillic. Japanese, Chinese and Korean bring their
+ * own cut-down Sphere Text face, made by tools/fonts and holding only the
+ * characters its dictionary uses (docs/fonts.md). English, German and Italian
+ * need no extra face: the Latin fallback below holds any punctuation OpenMono
+ * lacks. Russian and Serbian keep a Sphere Text face as a safety fallback.
  *
- *   Sphere Dots  a pixel face redrawn as round dots, to sit beside Doto
- *   Sphere Text  a text face cut down, to sit beside Instrument Sans
- *
- * The Latin faces stay first in both stacks, so Latin letters and figures
- * look the same in every language. Which pair follows them is decided by
- * the language of the page, not by the character: Japanese and Chinese
- * share code points and draw them differently. A browser fetches a face
- * only when something on the page is set in it.
- *
- * The dot faces have one weight; the range below, and `font-synthesis` on
- * the labels, stop a browser from thickening it into a bold of its own.
+ * OpenMono stays first in every stack, so Latin letters and figures look the
+ * same in every language. Which Sphere Text face follows is decided by the
+ * language of the page, not by the character: Japanese and Chinese share code
+ * points and draw them differently. A browser fetches a face only when
+ * something on the page is set in it.
  */
-@font-face {
-  font-family: 'Sphere Dots JA';
-  src: url('./assets/fonts/dots-ja.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-
 @font-face {
   font-family: 'Sphere Text JA';
   src: url('./assets/fonts/text-ja.woff2') format('woff2-variations');
   font-weight: 400 600;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sphere Dots ZH-HANS';
-  src: url('./assets/fonts/dots-zh-hans.woff2') format('woff2');
-  font-weight: 100 900;
   font-display: swap;
 }
 
@@ -71,23 +62,9 @@
 }
 
 @font-face {
-  font-family: 'Sphere Dots ZH-HANT';
-  src: url('./assets/fonts/dots-zh-hant.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
   font-family: 'Sphere Text ZH-HANT';
   src: url('./assets/fonts/text-zh-hant.woff2') format('woff2-variations');
   font-weight: 400 600;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Sphere Dots KO';
-  src: url('./assets/fonts/dots-ko.woff2') format('woff2');
-  font-weight: 100 900;
   font-display: swap;
 }
 
@@ -99,15 +76,15 @@
 }
 
 @font-face {
-  font-family: 'Sphere Dots RU';
-  src: url('./assets/fonts/dots-ru.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Sphere Text RU';
+  src: url('./assets/fonts/text-ru.woff2') format('woff2-variations');
+  font-weight: 400 600;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Sphere Text RU';
-  src: url('./assets/fonts/text-ru.woff2') format('woff2-variations');
+  font-family: 'Sphere Text SR';
+  src: url('./assets/fonts/text-sr.woff2') format('woff2-variations');
   font-weight: 400 600;
   font-display: swap;
 }
@@ -119,38 +96,43 @@
   --line-strong: #5a5a5a;
   --ink: #ffffff;
   --mute: #a0a0a0;
-  --faint: #6b6b6b;
+  --faint: #8f8f8f;
   --red: #ff3b3b;
 
-  --dots: 'Doto', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   color-scheme: dark;
 }
 
 :root:lang(ja) {
-  --dots: 'Doto', 'Sphere Dots JA', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', 'Sphere Text JA', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text JA', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text JA', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 :root:lang(zh-Hans) {
-  --dots: 'Doto', 'Sphere Dots ZH-HANS', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', 'Sphere Text ZH-HANS', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANS', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANS', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 :root:lang(zh-Hant) {
-  --dots: 'Doto', 'Sphere Dots ZH-HANT', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', 'Sphere Text ZH-HANT', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANT', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANT', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 :root:lang(ko) {
-  --dots: 'Doto', 'Sphere Dots KO', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', 'Sphere Text KO', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text KO', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text KO', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 :root:lang(ru) {
-  --dots: 'Doto', 'Sphere Dots RU', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
-  --sans: 'Instrument Sans', 'Sphere Text RU', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text RU', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text RU', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+:root:lang(sr) {
+  --dots: 'OpenMono', 'Instrument Sans', 'Sphere Text SR', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --sans: 'OpenMono', 'Instrument Sans', 'Sphere Text SR', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 *,
@@ -172,8 +154,11 @@ body {
   color: var(--ink);
   font: 400 15px / 1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
-  /* The page itself is a panel of unlit dots. */
-  background: radial-gradient(circle at 1px 1px, #1c1c1c 1px, transparent 1.5px) 0 0 / 22px 22px, var(--void);
+  /* The page itself is a faint pixel grid. */
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--void);
 }
 
 ::selection {
@@ -224,7 +209,7 @@ a {
   white-space: nowrap;
 }
 
-/* Names, figures and labels are set in dots. */
+/* Names, figures and labels are set in capitals in the label face. */
 .dot-text,
 .button,
 .segment,
@@ -235,8 +220,7 @@ a {
 .model-name,
 .steps li::before {
   font-family: var(--dots);
-  font-weight: 900;
-  font-variation-settings: 'ROND' 100;
+  font-weight: 600;
   font-synthesis: none;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -272,6 +256,7 @@ main:focus {
   width: 100%;
   height: auto;
   color: var(--ink);
+  image-rendering: pixelated;
 }
 
 /* ── Shell and top bar ──────────────────────────────────────────────────── */
@@ -352,6 +337,7 @@ main:focus {
   line-height: 1;
 }
 
+
 .brand-version {
   color: var(--faint);
   font-size: 12px;
@@ -392,7 +378,21 @@ main:focus {
   border: 1px solid var(--line-strong);
   background: var(--void);
   color: var(--mute);
-  font: 400 13px / 1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 400 16px / 1 var(--sans);
+}
+
+/* Each language name speaks in its own script's bundled face, where needed. */
+.language option:lang(ja) {
+  font-family: 'OpenMono', 'Instrument Sans', 'Sphere Text JA', sans-serif;
+}
+.language option:lang(zh-Hans) {
+  font-family: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANS', sans-serif;
+}
+.language option:lang(zh-Hant) {
+  font-family: 'OpenMono', 'Instrument Sans', 'Sphere Text ZH-HANT', sans-serif;
+}
+.language option:lang(ko) {
+  font-family: 'OpenMono', 'Instrument Sans', 'Sphere Text KO', sans-serif;
 }
 
 .language:hover,
@@ -501,9 +501,9 @@ main:focus {
   color: var(--void);
 }
 
-.button[aria-disabled='true'] {
+.button:disabled {
   opacity: 0.45;
-  pointer-events: none;
+  cursor: not-allowed;
 }
 
 .is-waiting {
@@ -523,6 +523,11 @@ main:focus {
 
 .link:hover {
   color: var(--mute);
+}
+
+.link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .actions {
@@ -623,40 +628,43 @@ main:focus {
 .intro {
   display: grid;
   gap: 40px;
-  padding-top: 32px;
+  padding-top: 24px;
 }
 
 .hero {
   display: grid;
-  gap: 18px;
+  align-content: start;
+  gap: 14px;
   justify-items: start;
   min-width: 0;
 }
 
-.orb {
-  width: min(240px, 60vw);
-}
-
-.wordmark {
-  font-size: clamp(64px, 21vw, 136px);
-  line-height: 0.86;
-  letter-spacing: 0.02em;
+.mascot {
+  display: block;
+  width: min(180px, 52vw);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  user-select: none;
 }
 
 .lede {
-  max-width: 44ch;
-  color: var(--mute);
-  font-size: 17px;
+  max-width: 46ch;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1.55;
 }
 
 .hero > .actions {
-  margin-top: 4px;
+  margin-top: 2px;
+  align-items: flex-start;
 }
 
 .hero > .actions .button {
   min-height: 52px;
-  padding: 0 22px;
-  font-size: 15px;
+  padding: 0 18px;
+  font-size: 14px;
 }
 
 #saved-devices {
@@ -772,11 +780,11 @@ button.model-tile:hover {
 }
 
 .model-tile .dots {
-  width: 62px;
+  width: min(80px, 100%);
 }
 
 .model-name {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   letter-spacing: 0.02em;
   text-align: center;
@@ -933,6 +941,38 @@ button.model-tile:hover {
   font-size: 13px;
 }
 
+.components-card {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.components-card .card-title {
+  color: var(--mute);
+  font-size: 14px;
+}
+
+.component-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--mute);
+  font-size: 13px;
+}
+
+.component-value {
+  color: var(--ink);
+  text-align: right;
+}
+
+.component-note {
+  color: var(--mute);
+  font-size: 12px;
+}
+
 .device-note {
   color: var(--mute);
   font-size: 13px;
@@ -975,6 +1015,10 @@ button.model-tile:hover {
 /* A reading that just changed arrives in inverse video, then settles. */
 .changed {
   animation: arrive 1s steps(4, end);
+}
+
+.changed.settled {
+  animation: none;
 }
 
 @keyframes arrive {
@@ -1030,6 +1074,7 @@ button.model-tile:hover {
   border: 1px solid var(--line-strong);
   background: var(--void);
   color: var(--ink);
+  font-size: 16px;
 }
 
 .inline-form input::placeholder {
@@ -1199,6 +1244,13 @@ button.model-tile:hover {
   outline-offset: -2px;
 }
 
+@supports not selector(:has(*)) {
+  .switch:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
 .row:has(.switch:hover) {
   background: var(--well);
 }
@@ -1323,6 +1375,9 @@ button.model-tile:hover {
   left: 50%;
   bottom: 22px;
   z-index: 20;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
   width: max-content;
   max-width: min(92vw, 440px);
   transform: translateX(-50%);
@@ -1374,6 +1429,17 @@ button.model-tile:hover {
 
 /* ── Other widths ───────────────────────────────────────────────────────── */
 
+@media (max-width: 640px) {
+  .hero > .actions {
+    display: grid;
+    width: 100%;
+  }
+
+  .hero > .actions .button {
+    width: 100%;
+  }
+}
+
 @media (max-width: 559px) {
   .bar {
     gap: 8px;
@@ -1383,8 +1449,13 @@ button.model-tile:hover {
     display: none;
   }
 
+  .bar {
+    gap: 6px;
+  }
+
   .language {
-    max-width: 7em;
+    max-width: 5.2em;
+    min-width: 0;
   }
 
   .device-hero {
@@ -1403,12 +1474,8 @@ button.model-tile:hover {
 @media (min-width: 900px) {
   .intro {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-    gap: 64px;
-    padding-top: 56px;
-  }
-
-  .orb {
-    width: 300px;
+    gap: 48px;
+    padding-top: 32px;
   }
 
   .guide {

@@ -3,22 +3,45 @@
  * the `Iqos<T>` facade in the `iqos` crate, with the same command sequences
  * and capability checks.
  */
-import { SphereError, unsupportedError } from '../protocol/errors';
+import { SphereError, decodeError, errorRef, unsupportedError } from '../protocol/errors';
+import type { MessageRef } from '../i18n/message';
 import {
   type ComponentKind,
   DIAGNOSIS_COMMANDS,
   type Diagnosis,
   EMPTY_DIAGNOSIS,
   type FirmwareVersion,
-  LOAD_LIFE_DATA,
   applyDiagnosisFrame,
   firmwareCommand,
-  parseBatteryVoltage,
   parseFirmware,
   parseProductNumber,
   productNumberCommand,
 } from '../protocol/identity';
-import { type Capability, type DeviceModel, hasHolder, modelLabel, supports } from '../protocol/model';
+import {
+  type Capability,
+  type DeviceComponents,
+  type DeviceModel,
+  componentsFor,
+  hasHolder,
+  modelLabel,
+  supportsDevice,
+} from '../protocol/model';
+import {
+  CHARGER_ADDRESS,
+  HOLDER_ADDRESS,
+  REG_CELL_VOLTAGE,
+  REG_CHARGER_BATTERY,
+  REG_VOLTAGE,
+  REG_VOLTAGE_FACTOR,
+  estimateChargerVoltage,
+  isPlausibleVoltage,
+  parseCellVoltage,
+  parseChargerBattery,
+  parseMillivolts,
+  parseVoltageFactor,
+  registerCommand,
+  registerPayload,
+} from '../protocol/registers';
 import { headersMatch } from '../protocol/scp';
 import {
   type BrightnessLevel,
@@ -43,11 +66,11 @@ import {
   unlockCommands,
 } from '../protocol/settings';
 import {
-  LOAD_CHARGE_VIBRATION,
   LOAD_VIBRATION,
   START_VIBRATE,
   STOP_VIBRATE,
   type VibrationSettings,
+  loadChargeVibration,
   parseChargeVibration,
   parseVibration,
   vibrationCommands,
@@ -63,6 +86,8 @@ export interface DeviceStatus {
   readonly holderFirmware?: FirmwareVersion;
   /** Why the holder fields are missing on a holder model. */
   readonly holderError?: string;
+  /** The same reason, for the page to say in its own language. */
+  readonly holderErrorMessage?: MessageRef;
   /** Volts, decoded the way the CLI does. Absent when the read failed. */
   readonly batteryVoltage?: number;
 }
@@ -82,10 +107,11 @@ export class Iqos {
   constructor(
     private readonly transport: Transport,
     readonly model: DeviceModel,
+    private readonly components: DeviceComponents | null = componentsFor(model),
   ) {}
 
   supports(capability: Capability): boolean {
-    return supports(this.model, capability);
+    return supportsDevice(this.model, this.components, capability);
   }
 
   async readBrightness(): Promise<BrightnessLevel> {
@@ -176,8 +202,26 @@ export class Iqos {
     return parseProductNumber(await this.transport.request(productNumberCommand(kind)), kind);
   }
 
+  /**
+   * Battery voltage from the documented registers, with a plausibility guard:
+   * - two-piece: charger `C0 0x81` raw against factor `C0 0x80`, or holder
+   *   voltage `C9 0x84` in millivolts;
+   * - one-piece: `C0 0x181`, u16 cell voltage in 2 mV units.
+   * Register `C0 0x84` is deliberately not used: its meaning differs by
+   * model and the old decode produced values like 0.36 V or 35 V.
+   */
   async readBatteryVoltage(): Promise<number> {
-    return parseBatteryVoltage(await this.transport.request(LOAD_LIFE_DATA));
+    const twoPiece = hasHolder(this.model) || this.components !== null;
+    if (twoPiece) {
+      const charger = await this.readChargerVoltage();
+      if (charger !== undefined) return charger;
+      const holder = await this.readVoltageRegister(HOLDER_ADDRESS, REG_VOLTAGE, parseMillivolts);
+      if (holder !== undefined) return holder;
+    } else {
+      const cell = await this.readVoltageRegister(CHARGER_ADDRESS, REG_CELL_VOLTAGE, parseCellVoltage);
+      if (cell !== undefined) return cell;
+    }
+    throw decodeError('battery voltage is not available on this device');
   }
 
   async readDiagnosis(): Promise<Diagnosis> {
@@ -189,7 +233,38 @@ export class Iqos {
       }
       diagnosis = applyDiagnosisFrame(diagnosis, response);
     }
-    return diagnosis;
+    const voltage = await this.readBatteryVoltage().catch(() => undefined);
+    return voltage === undefined ? diagnosis : { ...diagnosis, batteryVoltage: voltage };
+  }
+
+  private async readChargerVoltage(): Promise<number | undefined> {
+    try {
+      const battery = parseChargerBattery(await this.readRegister(CHARGER_ADDRESS, REG_CHARGER_BATTERY));
+      if (battery.percent === undefined) return undefined;
+      const factor = parseVoltageFactor(await this.readRegister(CHARGER_ADDRESS, REG_VOLTAGE_FACTOR));
+      if (factor === undefined) return undefined;
+      const volts = estimateChargerVoltage(battery.rawVoltage, factor);
+      return isPlausibleVoltage(volts) ? volts : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async readVoltageRegister(
+    address: number,
+    register: number,
+    parse: (payload: Uint8Array) => number | undefined,
+  ): Promise<number | undefined> {
+    try {
+      const volts = parse(await this.readRegister(address, register));
+      return volts !== undefined && isPlausibleVoltage(volts) ? volts : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async readRegister(address: number, register: number): Promise<Uint8Array> {
+    return registerPayload(await this.transport.request(registerCommand(address, register)));
   }
 
   /**
@@ -221,11 +296,12 @@ export class Iqos {
   }
 
   private async readChargeVibration(): Promise<boolean> {
-    return parseChargeVibration(await this.transport.request(LOAD_CHARGE_VIBRATION));
+    const holder = (this.components ?? componentsFor(this.model))?.holder;
+    return parseChargeVibration(await this.transport.request(loadChargeVibration(holder)));
   }
 
   private async readHolderIdentity(): Promise<
-    Pick<DeviceStatus, 'holderProductNumber' | 'holderFirmware' | 'holderError'>
+    Pick<DeviceStatus, 'holderProductNumber' | 'holderFirmware' | 'holderError' | 'holderErrorMessage'>
   > {
     try {
       const holderProductNumber = await this.readProductNumber('holder');
@@ -233,7 +309,7 @@ export class Iqos {
       return { holderProductNumber, holderFirmware };
     } catch (error) {
       const failure = recoverDeviceError(error);
-      return { holderError: failure.message };
+      return { holderError: failure.message, holderErrorMessage: errorRef(error) };
     }
   }
 

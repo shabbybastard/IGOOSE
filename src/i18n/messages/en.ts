@@ -8,10 +8,12 @@
 export const en = {
   page: {
     skip: 'Skip to the controls',
-    lede: 'Set up an IQOS ILUMA from this page over Bluetooth. No account, no app, and nothing leaves your browser.',
-    connect: 'Connect a device',
+    mascot: 'IGOOSE goose',
+    lede: 'Set up an IQOS ILUMA from this page over USB or Bluetooth. No account, no app, and nothing leaves your browser.',
+    connect: 'Connect (BT)',
+    connectUsb: 'Connect (USB)',
     connecting: 'Connecting',
-    demo: 'Try a simulated device',
+    demo: 'Simulator',
     demoLead: 'No device at hand? Pick a model to try it simulated.',
     demoTile: 'Try a simulated {{model}}',
     before: {
@@ -27,8 +29,10 @@ export const en = {
       title: 'What stays on this page',
       everything:
         "Everything. The page's security policy forbids network requests, so nothing can be sent anywhere.",
-      labels: "Saved device labels and the language you chose live in this browser's storage and nowhere else.",
-      serial: 'The serial number is never read. Browsers block it, and Sphere does not need it.',
+      labels:
+        "Saved device labels, the last connected Bluetooth device and the language you chose live in this browser's storage and nowhere else.",
+      serial:
+        'Over Bluetooth the serial number is hidden by the browser. Over USB the charger serial number is read and shown in Details; it is never stored.',
     },
     matrix: {
       title: 'What works on which model',
@@ -46,13 +50,13 @@ export const en = {
     deviceHeading: 'Device',
     settingsHeading: 'Settings',
     credits: {
-      software: 'Sphere is free software under GPL-3.0, built on the',
+      forkBefore: ' is a fork of ',
+      forkAfter: ', free software under GPL-3.0, built on the',
       and: 'crate and',
       trademark: '. Not affiliated with Philip Morris International; IQOS is their trademark.',
-      typefaces:
-        'Typefaces: Doto, Instrument Sans, Fusion Pixel, Noto Sans and Geist, under the SIL Open Font License 1.1.',
+      typefaces: 'Typefaces: OpenMono, Instrument Sans and Sphere Text, under the SIL Open Font License 1.1.',
       licences: 'Font licences',
-      drawings: ". The device drawings are Sphere's own.",
+      drawings: "The pixel-art device drawings are IGOOSE's own, based on official IQOS product images.",
     },
   },
   bar: {
@@ -70,7 +74,7 @@ export const en = {
   notice: {
     unsupported:
       'This browser has no Web Bluetooth, so it cannot reach a device. Use Chrome, Edge or Opera on desktop or Android. On an iPhone or iPad, use Bluefy.',
-    insecure: 'Bluetooth only works on a secure page. Open Sphere over HTTPS or from localhost.',
+    insecure: 'Bluetooth only works on a secure page. Open IGOOSE over HTTPS or from localhost.',
     simulatorStillWorks: ' The simulated device still works here.',
   },
   field: {
@@ -85,8 +89,10 @@ export const en = {
     artUnknown: 'battery not read',
     artLevel: 'battery {{level}}%',
     bluetooth: 'Bluetooth',
+    usb: 'USB',
     simulated: 'Simulated',
     simulatedNote: 'This device is simulated. Nothing is transmitted.',
+    unknownModel: 'unknown model',
     chooseModel: 'The name "{{name}}" does not say which model this is. Choose it to unlock its settings:',
     refresh: 'Refresh',
     readDiagnosis: 'Read diagnosis',
@@ -99,13 +105,21 @@ export const en = {
     unverifiedNote:
       '* Decoded the way the iqos CLI does. The upstream project has not confirmed what these numbers measure.',
     logNote:
-      'Reporting a problem? The session log lists what each control sent and every frame that came back. ',
+      'Reporting a problem? The session log lists what each control sent and every frame that came back. Check it before sharing: USB frames can include identifiers. ',
     copyLog: 'Copy session log',
     copied: 'Copied',
     copyFailed: 'Copy failed',
     saveAs: 'Save this device as',
     save: 'Save',
     labelPlaceholder: 'label',
+    components: {
+      title: 'Holder and case',
+      case: 'Case',
+      holder: 'Holder',
+      caseChip: 'Case: {{model}}',
+      holderChip: 'Holder: {{model}}',
+      mixed: 'Mixed holder and case: settings follow the holder.',
+    },
     rows: {
       productNumber: 'product number',
       stickFirmware: 'stick firmware',
@@ -203,6 +217,7 @@ export const en = {
     missing: {
       unknownModel: 'Settings appear once the model is known.',
       notOn: 'Not on {{model}}: {{features}}.',
+      notOnHolder: 'Not on the {{holder}} holder: {{features}}.',
       separator: ', ',
       brightness: 'brightness',
       vibration: 'vibration',
@@ -274,6 +289,7 @@ export const en = {
   error: {
     /** The kinds of failure, as src/protocol/errors.ts prefixes them. */
     transport: 'transport error: {{detail}}',
+    timeout: 'timed out waiting for the device to answer',
     encode: 'protocol encode error: {{detail}}',
     decode: 'protocol decode error: {{detail}}',
     unsupported: 'unsupported operation: {{detail}}',
@@ -283,25 +299,31 @@ export const en = {
     notConnectedDemo: 'Not connected. Run connect, or demo to try a simulated device.',
     alreadyConnected: 'Already connected. Run disconnect first.',
     connecting: 'A connection attempt is already in progress.',
-    insecure: 'Bluetooth needs a secure page. Open Sphere over HTTPS or from localhost.',
+    insecure: 'Bluetooth needs a secure page. Open IGOOSE over HTTPS or from localhost.',
+    insecureUsb: 'USB needs a secure page. Open this page over HTTPS or from localhost.',
+    noWebHid:
+      'This browser has no WebHID. Use Chrome, Edge or Opera on a desktop computer.',
+    usbNotSaved: 'A USB device is not saved; connect it from the browser chooser with connect usb.',
     noBluetooth:
-      'this browser has no Web Bluetooth. Use Chrome, Edge or Opera on desktop or Android, or Bluefy on an iPhone or iPad.',
+      'This browser has no Web Bluetooth. Use Chrome, Edge or Opera on desktop or Android, or Bluefy on an iPhone or iPad.',
     noneSelected: 'No device was selected.',
     blocked: 'the browser blocked the request. Start the connection from a button or the prompt.',
     couldNotConnect:
       'could not connect ({{detail}}). Wake the device, keep it close, and close the IQOS app if it is connected.',
-    simulatorMissing: 'The simulated device is only part of debug builds.',
+    simulatorMissing: 'The simulated device is not available.',
     languageUnavailable: 'could not load {{name}}. The page stays as it is.',
     simulatedNotSaved: 'The simulated device cannot be saved.',
     identifiesAs: 'This device identifies itself as {{model}}.',
     labelNotFound: 'Device label not found: {{label}}',
     noLast: 'No device has been connected from this browser yet.',
     tooManyDevices: 'Cannot save more than {{max}} devices',
-    saveUsage: 'Usage: device save <label>',
+    saveUsage: 'The label must not contain spaces',
     label: {
       empty: 'Invalid label: label must not be empty',
       tooLong: 'Invalid label: use at most {{max}} characters',
       characters: 'Invalid label: use letters, digits, ".", "_" or "-"',
+      leadingDash: 'Invalid label: must not start with "-"',
+      usb: 'Invalid label: usb is reserved for USB connections',
       reserved: 'Invalid label: {{label}} is reserved for model selection',
     },
   },

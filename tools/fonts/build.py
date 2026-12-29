@@ -2,12 +2,11 @@
 # requires-python = ">=3.11"
 # dependencies = ["fonttools==4.68.0", "brotli==1.2.0"]
 # ///
-"""Build the fonts Sphere ships for each language. Run: pnpm fonts:build
+"""Build the per-language text faces IGOOSE ships. Run: pnpm fonts:build
 
-For every language in sources.json this writes two files into
+For every language in sources.json this writes one file into
 src/assets/fonts/:
 
-  dots-<language>.woff2   the label face: a pixel font redrawn as round dots
   text-<language>.woff2   the sentence face: a subset of a text font
 
 Each holds only the characters the language's dictionary uses, which
@@ -32,29 +31,9 @@ from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
-from dotfont import build_dot_font
-
 HERE = Path(__file__).resolve().parent
 CACHE = HERE / ".cache"
 OUTPUT = HERE.parent.parent / "src" / "assets" / "fonts"
-
-# Doto at the weight and roundness the stylesheet uses (wght 900, ROND 100):
-# ten dots to the em, each 0.9 of the pitch across, 0.95 em above the baseline
-# and 0.25 em below. Measured from src/assets/fonts/doto-latin-full.woff2.
-DOTO_DOTS_PER_EM = 10
-DOTO_DOT_RATIO = 0.9
-DOTO_ASCENT_EM = 0.95
-DOTO_DESCENT_EM = 0.25
-
-# Fusion Pixel 12px draws on twelve squares to the em.
-PIXELS_PER_EM = 12
-# How much the stylesheet enlarges the dot face (`size-adjust`). The line
-# metrics are divided by it here, so that a line of the face stays as tall as
-# a line of Doto. At 1.0 it is not enlarged: a character is as large as the
-# text around it, and its dots sit a sixth closer together than Doto's. At
-# PIXELS_PER_EM / DOTO_DOTS_PER_EM (1.2) the dots would be as far apart as
-# Doto's and every character a fifth larger. See docs/fonts.md.
-DOTS_SIZE_ADJUST = 1.0
 
 # The weights the stylesheet asks of the text face.
 TEXT_WEIGHTS = (400, 600)
@@ -95,19 +74,6 @@ def rename(font: TTFont, family: str) -> None:
     postscript = family.replace(" ", "")
     for name_id, text in ((1, family), (2, "Regular"), (3, f"{family}; Sphere"), (4, family), (6, postscript)):
         name.setName(text, name_id, 3, 1, 0x409)
-
-
-def dots(source: TTFont, code_points: set[int], family: str) -> TTFont:
-    units = source["head"].unitsPerEm
-    return build_dot_font(
-        source,
-        code_points,
-        family,
-        cells_per_em=PIXELS_PER_EM,
-        ratio=DOTO_DOT_RATIO,
-        ascent=round(DOTO_ASCENT_EM * units / DOTS_SIZE_ADJUST),
-        descent=round(DOTO_DESCENT_EM * units / DOTS_SIZE_ADJUST),
-    )
 
 
 def text(source: TTFont, code_points: set[int], family: str) -> TTFont:
@@ -164,10 +130,6 @@ def main() -> None:
         tag = locale.upper()
         slug = locale.lower()
         print(f"{locale}: {len(code_points)} characters")
-
-        dots_source = config["sources"][faces["dots"]["source"]]
-        dots_font = dots(open_font(dots_source, faces["dots"].get("member")), code_points, f"Sphere Dots {tag}")
-        save(dots_font, f"dots-{slug}.woff2")
 
         text_source = config["sources"][faces["text"]["source"]]
         text_font = text(open_font(text_source, faces["text"].get("member")), code_points, f"Sphere Text {tag}")

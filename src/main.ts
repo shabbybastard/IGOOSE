@@ -3,7 +3,9 @@ import { App } from './app/app';
 import { bootI18n } from './i18n/i18n';
 import { LOCALE_PARAMETER, LOCALE_STORAGE_KEY } from './i18n/locales';
 import type { KeyValueStore } from './storage/devices';
+import { createSimulator } from './transport/simulator';
 import { createBluetoothGateway } from './transport/web-bluetooth';
+import { createHidGateway } from './transport/web-hid';
 import { mount } from './ui/view';
 
 /** `localStorage` can throw on access when storage is blocked; fall back to memory. */
@@ -21,10 +23,8 @@ function openStorage(): KeyValueStore {
   }
 }
 
-// `__SIMULATOR__` is a build-time constant. Where it is false the bundler
-// drops this branch, and the import inside it, so the simulator is not part
-// of the build at all. Where it is true the simulator loads as its own chunk.
-const simulator = __SIMULATOR__ ? (await import('./transport/simulator')).createSimulator() : null;
+// The simulator ships in every build, including the deployed site.
+const simulator = createSimulator();
 
 const storage = openStorage();
 
@@ -39,6 +39,7 @@ const i18n = await bootI18n({
 const app = new App({
   storage,
   bluetooth: createBluetoothGateway(),
+  hid: createHidGateway(),
   simulator,
   version: __APP_VERSION__,
   i18n,

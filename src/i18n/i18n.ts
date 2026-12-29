@@ -61,6 +61,10 @@ export async function loadMessages(locale: Locale): Promise<Messages> {
       return (await import('./messages/ru')).ru;
     case 'it':
       return (await import('./messages/it')).it;
+    case 'de':
+      return (await import('./messages/de')).de;
+    case 'sr':
+      return (await import('./messages/sr')).sr;
   }
 }
 

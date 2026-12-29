@@ -11,35 +11,34 @@ import {
 } from './support';
 
 /**
- * The debug build (`pnpm build:debug`), which carries the simulated device.
- * These are the flows that need a device to talk to. The debug build keeps
- * the production security policy, so they run under it too.
+ * The built site, whose simulator makes these device flows testable without
+ * hardware. They run under the production security policy and bundle.
  */
 
 async function connectSimulator(page: Page): Promise<void> {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Try a simulated device' }).click();
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Simulator' }).click();
   await expect(page.locator('#title-state')).toHaveText('ready');
 }
 
 test('carries the simulator under the same security policy', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await expectSecurityPolicy(page);
-  await expect(page.getByRole('button', { name: 'Try a simulated device' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Simulator' })).toBeVisible();
   await expect(page.locator('button.model-tile')).toHaveCount(6);
   await expectNoSidewaysScroll(page);
 
-  // The markers the production build is checked against are real: they are here.
-  const code = bundleCode('dist-debug');
+  // The simulator is part of the production bundle, as its markers show.
+  const code = bundleCode('dist');
   for (const marker of SIMULATOR_MARKERS) {
-    expect(code.includes(marker), `"${marker}" in the debug bundle`).toBe(true);
+    expect(code.includes(marker), `"${marker}" in the production bundle`).toBe(true);
   }
 
   // A deployed site is checked through its served scripts instead. That has
   // to reach a chunk nothing has loaded yet, which is where the simulator is.
   const served = await servedCode(page);
   for (const marker of SIMULATOR_MARKERS) {
-    expect(served.includes(marker), `"${marker}" in the served debug scripts`).toBe(true);
+    expect(served.includes(marker), `"${marker}" in the served production scripts`).toBe(true);
   }
 });
 
@@ -54,6 +53,19 @@ test('connects to the simulated device and reads it', async ({ page }) => {
   await expect(device).toContainText('SIMCHARGER0001');
   await expect(device).toContainText('v1.2.3.24');
   await expect(toasts(page)).toContainText('Connected to a simulated ILUMA i');
+  await expectNoSidewaysScroll(page);
+});
+
+test('detects and shows the holder and case without asking', async ({ page }) => {
+  await page.goto('./');
+  await page.locator('#tiles-title').click();
+  await page.getByRole('button', { name: 'ILUMA i', exact: true }).click();
+  await expect(page.locator('#title-state')).toHaveText('ready');
+  await expect(page.locator('#device-pane')).toContainText('Case: ILUMA i');
+  await expect(page.locator('#device-pane')).toContainText('Holder: ILUMA i');
+  await expect(page.locator('#case-select')).toHaveCount(0);
+  await expect(page.locator('#holder-select')).toHaveCount(0);
+  await expect(page.locator('#flexpuff')).toHaveCount(1);
   await expectNoSidewaysScroll(page);
 });
 
@@ -99,14 +111,14 @@ test('vibrates until stopped, then disconnects back to the intro', async ({ page
 
 test('works from the keyboard alone', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard navigation is a desktop concern');
-  await page.goto('/');
+  await page.goto('./');
 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to the controls' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('#main')).toBeFocused();
 
-  const demo = page.getByRole('button', { name: 'Try a simulated device' });
+  const demo = page.getByRole('button', { name: 'Simulator' });
   await demo.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#title-state')).toHaveText('ready');
@@ -140,7 +152,7 @@ test('shows every setting with its picture and guide, and jumps between them', a
 });
 
 test('draws the connected model, and a different one for each', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   const tiles = page.locator('.model-tile');
   await expect(tiles).toHaveCount(6);
 
@@ -150,6 +162,7 @@ test('draws the connected model, and a different one for each', async ({ page })
       .locator('canvas')
       .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
 
+  await page.locator('#tiles-title').click();
   await page.getByRole('button', { name: 'ILUMA ONE', exact: true }).click();
   await expect(page.locator('#title-device')).toHaveText('simulated ILUMA ONE');
   await expect(page.locator('#flexpuff')).toHaveCount(0);
@@ -168,11 +181,15 @@ test('draws the connected model, and a different one for each', async ({ page })
 test('keeps the simulator when the browser has no Web Bluetooth', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, 'bluetooth', { get: () => undefined });
+    Object.defineProperty(Navigator.prototype, 'hid', { get: () => undefined });
   });
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('#support-notice')).toContainText('The simulated device still works here.');
-  await expect(page.getByRole('button', { name: 'Connect a device' })).toBeHidden();
-  await page.getByRole('button', { name: 'Try a simulated device' }).click();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Simulator' }).click();
   await expect(page.locator('#title-state')).toHaveText('ready');
 });
 
@@ -187,9 +204,9 @@ test('changing the language keeps the device connected', async ({ page }) => {
   await expect(toasts(page)).toBeEmpty();
 });
 
-for (const locale of ['ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
+for (const locale of ['de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
   test(`${locale}: the connected page fits the screen`, async ({ page }) => {
-    await page.goto(`/?lang=${locale}`);
+    await page.goto(`./?lang=${locale}`);
     await page.locator('#demo-button').click();
     await expect(page.locator('#title-state')).toHaveAttribute('data-state', 'ready');
     await page.evaluate(() => document.fonts.ready);
@@ -213,10 +230,10 @@ function pastTheEdge(page: Page): Promise<string[]> {
   });
 }
 
-for (const locale of ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
+for (const locale of ['en', 'de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
   test(`${locale}: everything stays inside a 320px screen`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
-    await page.goto(`/?lang=${locale}`);
+    await page.goto(`./?lang=${locale}`);
     await expect(page.locator('main[data-mounted]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await pastTheEdge(page), 'on the start page').toEqual([]);
@@ -225,6 +242,10 @@ for (const locale of ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
     await expect(page.locator('#title-state')).toHaveAttribute('data-state', 'ready');
     await page.evaluate(() => document.fonts.ready);
     expect(await pastTheEdge(page), 'connected').toEqual([]);
+
+    await page.locator('[data-key="details-summary"]').click();
+    await expect(page.locator('.device-details')).toHaveAttribute('open', '');
+    expect(await pastTheEdge(page), 'details open').toEqual([]);
 
     // A set of choices must also stay inside its own row, not only inside the screen.
     const choices = await page.evaluate(() =>

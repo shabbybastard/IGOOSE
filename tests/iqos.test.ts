@@ -3,6 +3,11 @@ import { Iqos } from '../src/device/iqos';
 import { toHex } from '../src/protocol/bytes';
 import { SphereError } from '../src/protocol/errors';
 import { formatFirmware } from '../src/protocol/identity';
+import {
+  REG_CHARGER_BATTERY,
+  REG_VOLTAGE_FACTOR,
+  registerCommand,
+} from '../src/protocol/registers';
 import { classicFrame, frameError } from '../src/protocol/scp';
 import type { WireEvent } from '../src/transport/session';
 import { SimulatedDevice, openSimulatedLink, type SimulatorOptions } from '../src/transport/simulator';
@@ -136,6 +141,19 @@ describe('Iqos against the simulator', () => {
     });
   });
 
+  it('reads charge-start vibration on the original ILUMA holder sub-id', async () => {
+    const device = new SimulatedDevice({
+      name: 'IQOS ILUMA i',
+      components: { holder: 'iluma', charger: 'iluma-i' },
+      state: { charge: false },
+    });
+    const link = openSimulatedLink(device, {}, 200);
+    const iqos = new Iqos(link.transport, 'iluma-i', { holder: 'iluma', charger: 'iluma-i' });
+    const settings = await iqos.readVibration();
+    expect(settings.charge).toBe(false);
+    expect(device.received.map(toHex)[0]).toBe('00 C9 07 04 02 00 00 00 7C');
+  });
+
   it('reads the charge flag first when an update leaves it out', async () => {
     const { iqos, device, sent } = connect({ state: { charge: true } });
     await iqos.updateVibration({ heating: true, starting: true, puffEnd: true, terminated: true });
@@ -150,7 +168,7 @@ describe('Iqos against the simulator', () => {
     expect(status.holderProductNumber).toBe('SIMHOLDER00001');
     expect(formatFirmware(status.stickFirmware)).toBe('v1.2.3.24');
     expect(formatFirmware(status.holderFirmware!)).toBe('v1.2.3.24');
-    expect(status.batteryVoltage).toBeCloseTo(3.87, 5);
+    expect(status.batteryVoltage).toBeCloseTo(3.87, 2);
     expect(status.holderError).toBeUndefined();
   });
 
@@ -161,12 +179,41 @@ describe('Iqos against the simulator', () => {
     expect(sent().some((frame) => frame.startsWith('00 C9'))).toBe(false);
   });
 
+  it('falls back to the holder millivolt register when the charger voltage is unreadable', async () => {
+    const { device } = connect({ state: { batteryMillivolts: 3810 } });
+    const link = openSimulatedLink(device, {}, 200);
+    const noChargerVoltage = {
+      request: (command: Uint8Array): Promise<Uint8Array> =>
+        [registerCommand(0xc0, REG_CHARGER_BATTERY), registerCommand(0xc0, REG_VOLTAGE_FACTOR)].some(
+          (frame) => toHex(frame) === toHex(command),
+        )
+          ? Promise.reject(new SphereError('decode', 'SCP device error: 01'))
+          : link.transport.request(command),
+    };
+    expect(await new Iqos(noChargerVoltage, 'iluma-i').readBatteryVoltage()).toBeCloseTo(3.81, 3);
+  });
+
+  it('reads one-piece cell voltage from C0:0x181 and never asks C0:0x84', async () => {
+    const { iqos, sent } = connect({ name: 'IQOS ILUMA i ONE', state: { batteryMillivolts: 4064 } });
+    expect(await iqos.readBatteryVoltage()).toBeCloseTo(4.064, 3);
+    expect(sent()).toContain('00 C0 01 60 32');
+    expect(sent().some((frame) => frame.startsWith('00 C0 00 21'))).toBe(false);
+  });
+
+  it('rejects implausible voltage readings', async () => {
+    const device = new SimulatedDevice({ state: { batteryMillivolts: 36000 } });
+    const link = openSimulatedLink(device, {}, 200);
+    await expect(new Iqos(link.transport, 'iluma-i').readBatteryVoltage()).rejects.toThrow(
+      /battery voltage is not available/,
+    );
+  });
+
   it('reads diagnosis', async () => {
     const { iqos } = connect({ state: { puffCount: 2033, daysUsed: 941, batteryMillivolts: 4072 } });
     const diagnosis = await iqos.readDiagnosis();
     expect(diagnosis.puffCount).toBe(2033);
     expect(diagnosis.daysUsed).toBe(941);
-    expect(diagnosis.batteryVoltage).toBeCloseTo(4.072, 5);
+    expect(diagnosis.batteryVoltage).toBeCloseTo(4.07, 2);
     expect(diagnosis.telemetryRecords).toHaveLength(4);
     expect(diagnosis.deviceTimeRaw).toHaveLength(8);
   });
@@ -232,18 +279,22 @@ describe('Iqos against the simulator', () => {
     expect(status.productNumber).toBe('SIMCHARGER0001');
     expect(status.holderFirmware).toBeUndefined();
     expect(status.holderError).toMatch(/timed out/);
+    expect(status.holderErrorMessage).toEqual({
+      key: 'error.transport',
+      params: { detail: { key: 'error.timeout' } },
+    });
   });
 
   it('leaves battery voltage out when the device rejects the read', async () => {
     const device = new SimulatedDevice({ name: 'IQOS ILUMA ONE' });
     const link = openSimulatedLink(device, {}, 200);
-    const noLifeData = {
+    const noVoltage = {
       request: (command: Uint8Array): Promise<Uint8Array> =>
-        command[3] === 0x21
+        command[1] === 0xc0 && (command[3] === 0x20 || command[3] === 0x60)
           ? Promise.reject(new SphereError('decode', 'SCP device error: 01'))
           : link.transport.request(command),
     };
-    const status = await new Iqos(noLifeData, 'iluma-one').readStatus();
+    const status = await new Iqos(noVoltage, 'iluma-one').readStatus();
     expect(status.batteryVoltage).toBeUndefined();
   });
 

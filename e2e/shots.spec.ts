@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 
 /**
  * Not assertions: screenshots for reviewing the design by eye. Runs on the
- * debug build. `SHOTS_LANG=ja` takes them in that language; the controls are
- * found by their keys, which are the same in every language.
+ * production build. `SHOTS_LANG=ja` takes them in that language; the controls
+ * are found by their keys, which are the same in every language.
  */
 test('screenshots', async ({ page }, info) => {
   test.skip(process.env['SHOTS'] === undefined, 'set SHOTS=1 to capture screenshots');
@@ -13,7 +13,7 @@ test('screenshots', async ({ page }, info) => {
     page.screenshot({ path: `e2e/.shots/${info.project.name}-${name}${suffix}.png`, fullPage: true });
   const control = (key: string) => page.locator(`[data-key="${key}"]`);
 
-  await page.goto(language === undefined ? '/' : `/?lang=${language}`);
+  await page.goto(language === undefined ? './' : `./?lang=${language}`);
   // The dictionary of another language loads after the page does.
   await expect(page.locator('main[data-mounted]')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);

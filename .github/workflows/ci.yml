@@ -45,7 +45,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       # One command, the same one a developer runs: typecheck, unit tests
-      # with coverage thresholds, then Playwright against both builds.
+      # with coverage thresholds, then Playwright against the built site.
       - name: Run all checks
         run: pnpm check
 

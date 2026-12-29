@@ -7,6 +7,9 @@ export const BATTERY_CHARACTERISTIC_UUID = 'f8a54120-b041-11e4-9be7-0002a5d5c51b
 /** SCP control characteristic: commands are written here, replies notify here. */
 export const SCP_CHARACTERISTIC_UUID = 'e16c6e20-b041-11e4-a4c3-0002a5d5c51b';
 
+/** Manufacturer string the IQOS USB/GATT interface reports. */
+export const IQOS_MANUFACTURER = 'Philip Morris Products S.A.';
+
 /** Standard Device Information service. */
 export const DEVICE_INFO_SERVICE_UUID = '0000180a-0000-1000-8000-00805f9b34fb';
 export const MODEL_NUMBER_UUID = '00002a24-0000-1000-8000-00805f9b34fb';
@@ -37,7 +40,13 @@ const MAX_TEXT_LENGTH = 64;
  * (bidi overrides can disguise text), and a length cap.
  */
 export function cleanDeviceText(value: string): string {
-  return value.replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, MAX_TEXT_LENGTH);
+  const cleaned = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '');
+  let text = '';
+  for (const character of cleaned) {
+    if (text.length + character.length > MAX_TEXT_LENGTH) break;
+    text += character;
+  }
+  return text;
 }
 
 /** Decode a Device Information string, dropping GATT NUL padding. */

@@ -1,6 +1,3 @@
-/** Build a byte array from literal values. */
-export const u8 = (...values: number[]): Uint8Array => Uint8Array.from(values);
-
 /** Format bytes as upper-case hex pairs: `00 C0 02 23 C3`. */
 export function toHex(bytes: Uint8Array): string {
   let out = '';

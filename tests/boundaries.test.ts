@@ -34,9 +34,30 @@ function sourceLines(): Line[] {
 
 const lines = sourceLines();
 
+/** Every source file's code with comments removed and whitespace collapsed, for checks that span lines. */
+function sourceFiles(): { readonly file: string; readonly code: string }[] {
+  const files = readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.ts'))
+    .map((path) => `src/${path.split('\\').join('/')}`)
+    .sort();
+  return files.map((file) => ({
+    file,
+    code: readFileSync(join(ROOT, file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '')
+      .replace(/\s+/g, ' '),
+  }));
+}
+
+const files = sourceFiles();
+
 /** Where `pattern` appears outside the files allowed to use it. */
 const uses = (pattern: RegExp, allowed: (file: string) => boolean = () => false): string[] =>
   lines.filter(({ file, text }) => !allowed(file) && pattern.test(text)).map(({ where }) => where);
+
+/** Files whose code matches `pattern`, whatever lines it spans. */
+const filesUsing = (pattern: RegExp, allowed: (file: string) => boolean = () => false): string[] =>
+  files.filter(({ file, code }) => !allowed(file) && pattern.test(code)).map(({ file }) => file);
 
 describe('the source', () => {
   it('is read at all', () => {
@@ -47,8 +68,33 @@ describe('the source', () => {
     expect(uses(/navigator\s*\.\s*bluetooth\b/, (file) => file === 'src/transport/web-bluetooth.ts')).toEqual([]);
   });
 
-  it('reads the simulator switch in one file, so the bundler can drop the simulator whole', () => {
-    expect(uses(/__SIMULATOR__/, (file) => file === 'src/main.ts' || file === 'src/env.d.ts')).toEqual([]);
+  it('reaches WebHID from one file', () => {
+    expect(uses(/\bnavigator\b.*\bhid\b/, (file) => file === 'src/transport/web-hid.ts')).toEqual([]);
+  });
+
+  it('reaches Bluetooth from one file, even across lines', () => {
+    expect(
+      filesUsing(
+        /\bnavigator\s*(?:\?\.|\.)\s*bluetooth\b|\bnavigator\s*\[\s*['"]bluetooth['"]\s*\]/,
+        (file) => file === 'src/transport/web-bluetooth.ts',
+      ),
+    ).toEqual([]);
+  });
+
+  it('reaches WebHID from one file, even across lines', () => {
+    expect(
+      filesUsing(
+        /\bnavigator\s*(?:\?\.|\.)\s*hid\b|\bnavigator\s*\[\s*['"]hid['"]\s*\]/,
+        (file) => file === 'src/transport/web-hid.ts',
+      ),
+    ).toEqual([]);
+  });
+
+  it('wires the simulator into the entry point without a build-time switch', () => {
+    expect(uses(/__SIMULATOR__/)).toEqual([]);
+    const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8');
+    expect(main).toMatch(/from '\.\/transport\/simulator'/);
+    expect(main).toMatch(/createSimulator\(\)/);
   });
 
   it('touches the page only from ui/ and the entry point', () => {

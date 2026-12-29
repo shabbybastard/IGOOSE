@@ -98,16 +98,42 @@ describe('opening a device', () => {
     });
   });
 
-  it('gives up on a device that never answers', async () => {
+  it('gives up on a device that never answers, without double prefixes', async () => {
     vi.useFakeTimers();
     const device = new FakeBluetoothDevice();
     device.hang = true;
     const attempt = gateway(new FakeBluetooth(device)).open({}, {});
+    const caught = attempt.then(() => { throw new Error('expected a rejection'); }, (error: unknown) => error as Error);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = await caught;
+    expect(error.message).toBe('the device did not answer');
+    // The pending connect must be cancelled, or it would complete later and
+    // hold the device's only connection with nothing attached to it.
+    expect(device.hangups).toBe(1);
+  });
+
+  it('times out a battery read that never settles', async () => {
+    vi.useFakeTimers();
+    const device = new FakeBluetoothDevice({ hangBatteryRead: true });
+    const link = await gateway(new FakeBluetooth(device)).open({}, {});
+    const pending = link.readBatteryLevel();
+    const caught = pending.then(
+      () => {
+        throw new Error('expected a rejection');
+      },
+      (error: unknown) => error as Error,
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await caught).message).toBe('the device did not answer');
+  });
+
+  it('gives up on a service lookup that never settles', async () => {
+    vi.useFakeTimers();
+    const device = new FakeBluetoothDevice({ hangService: true });
+    const attempt = gateway(new FakeBluetooth(device)).open({}, {});
     const assertion = expect(attempt).rejects.toThrow(/did not answer/);
     await vi.advanceTimersByTimeAsync(15_000);
     await assertion;
-    // The pending connect must be cancelled, or it would complete later and
-    // hold the device's only connection with nothing attached to it.
     expect(device.hangups).toBe(1);
   });
 
@@ -135,7 +161,22 @@ describe('reconnecting to a known device', () => {
     await gateway(bluetooth).open({ known }, {});
     expect(bluetooth.chooserRequests).toEqual([
       {
-        filters: [{ name: 'IQOS ILUMA i' }],
+        filters: [{ name: 'IQOS ILUMA i' }, { services: [CORE_SERVICE_UUID] }],
+        optionalServices: [CORE_SERVICE_UUID, DEVICE_INFO_SERVICE_UUID],
+      },
+    ]);
+  });
+
+  it('does not filter an unnamed remembered device by its placeholder name', async () => {
+    const bluetooth = new FakeBluetooth(new FakeBluetoothDevice({ name: undefined }));
+    const first = await gateway(bluetooth).open({}, {});
+    expect(first.name).toBe('unnamed device');
+    bluetooth.chooserRequests.length = 0;
+    bluetooth.permitted = [];
+    await gateway(bluetooth).open({ known: { id: 'fake-device-id', name: 'unnamed device' } }, {});
+    expect(bluetooth.chooserRequests).toEqual([
+      {
+        filters: [{ services: [CORE_SERVICE_UUID] }],
         optionalServices: [CORE_SERVICE_UUID, DEVICE_INFO_SERVICE_UUID],
       },
     ]);
@@ -206,10 +247,26 @@ describe('the app over fake Web Bluetooth', () => {
     await app.run('info');
     const output = app.store.get().console.map((line) => line.text);
     expect(output).toContain('  Serial number:   hidden by the browser');
-    expect(output).toContain('  Model number:    M0022');
+    expect(output).toContain('  Model number:    P1V41M');
 
     bluetooth.chosen?.drop();
     expect(app.store.get().phase).toBe('idle');
     expect(app.store.get().console.at(-1)?.text).toBe('Disconnected: the device closed the connection');
+  });
+
+  it('fills missing Device Information fields from the detected model', async () => {
+    const bluetooth = new FakeBluetooth(new FakeBluetoothDevice({ withoutDeviceInfo: true }));
+    const storage = new Map<string, string>();
+    const app = new App({
+      storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => void storage.set(key, value) },
+      bluetooth: gateway(bluetooth),
+      version: '0.0.0',
+    });
+    await app.run('connect');
+    expect(app.store.get().device?.info).toMatchObject({
+      manufacturerName: 'Philip Morris Products S.A.',
+      modelNumber: 'P1V41M',
+    });
+    expect(app.store.get().device?.info.serialNumber).toBeUndefined();
   });
 });

@@ -10,10 +10,12 @@ import type { Messages } from './en';
 export const ja = {
   page: {
     skip: '操作へ移動',
-    lede: 'このページから Bluetooth で IQOS ILUMA を設定できます。アカウントもアプリも不要で、データがブラウザの外に出ることはありません。',
-    connect: 'デバイスを接続',
+    mascot: 'IGOOSE のガチョウ',
+    lede: 'USB と Bluetooth で、このページから IQOS ILUMA を設定できます。アカウントもアプリも不要で、何もブラウザの外に出ません。',
+    connect: '接続 (BT)',
+    connectUsb: '接続 (USB)',
     connecting: '接続中',
-    demo: 'シミュレーターで試す',
+    demo: 'シミュレーター',
     demoLead: 'デバイスが手元になければ、機種を選んでシミュレーターで試せます。',
     demoTile: '{{model}} をシミュレーターで試す',
     before: {
@@ -29,8 +31,9 @@ export const ja = {
       title: 'このページに残るもの',
       everything:
         'すべてです。このページのセキュリティポリシーが通信を禁じているので、どこにも送信できません。',
-      labels: '保存したデバイスのラベルと選んだ言語は、このブラウザのストレージにだけ置かれます。',
-      serial: 'シリアル番号は読み取りません。ブラウザが遮断しますし、Sphere も必要としません。',
+      labels: '保存したデバイスのラベル、最後に接続した Bluetooth デバイス、選んだ言語は、このブラウザのストレージにだけ置かれます。',
+      serial:
+        'Bluetooth ではシリアル番号はブラウザに隠されます。USB ではチャージャーのシリアル番号を読み取り、詳細に表示します。保存はしません。',
     },
     matrix: {
       title: '機種ごとの対応機能',
@@ -48,13 +51,13 @@ export const ja = {
     deviceHeading: 'デバイス',
     settingsHeading: '設定',
     credits: {
-      software: 'Sphere は GPL-3.0 のフリーソフトウェアです。土台は',
+      forkBefore: ' は ',
+      forkAfter: ' のフォークで、GPL-3.0 のフリーソフトウェアです。土台は',
       and: 'crate と',
       trademark: 'です。Philip Morris International とは無関係で、IQOS は同社の商標です。',
-      typefaces:
-        '書体は Doto、Instrument Sans、Fusion Pixel、Noto Sans、Geist で、SIL Open Font License 1.1 で配布されています。',
+      typefaces: '書体は OpenMono、Instrument Sans、Sphere Text で、SIL Open Font License 1.1 で配布されています。',
       licences: 'フォントのライセンス',
-      drawings: '。デバイスの絵は Sphere が描いたものです。',
+      drawings: 'デバイスのピクセルアートは、公式の IQOS 製品画像をもとに IGOOSE が描いたものです。',
     },
   },
   bar: {
@@ -72,7 +75,7 @@ export const ja = {
   notice: {
     unsupported:
       'このブラウザには Web Bluetooth がないため、デバイスに接続できません。パソコンか Android の Chrome、Edge、Opera を使ってください。iPhone と iPad では Bluefy を使ってください。',
-    insecure: 'Bluetooth は安全なページでしか使えません。Sphere を HTTPS か localhost で開いてください。',
+    insecure: 'Bluetooth は安全なページでしか使えません。IGOOSE を HTTPS か localhost で開いてください。',
     simulatorStillWorks: 'シミュレーターはここでも使えます。',
   },
   field: {
@@ -87,8 +90,10 @@ export const ja = {
     artUnknown: 'バッテリー残量は未読み取り',
     artLevel: 'バッテリー残量 {{level}}%',
     bluetooth: 'Bluetooth',
+    usb: 'USB',
     simulated: 'シミュレーター',
     simulatedNote: 'このデバイスはシミュレーターです。何も送信されません。',
+    unknownModel: '不明な機種',
     chooseModel: '「{{name}}」という名前からは機種がわかりません。機種を選ぶと、その設定が使えるようになります。',
     refresh: '再読み込み',
     readDiagnosis: '診断を読み取る',
@@ -100,13 +105,21 @@ export const ja = {
     unverified: '未検証の値',
     unverifiedNote:
       '* iqos CLI と同じ方法で解読した値です。何を測った数値かは、元のプロジェクトでも確認されていません。',
-    logNote: '不具合を報告するときは、セッションログに各操作が送った内容と返ってきたフレームがすべて入っています。',
+    logNote: '不具合を報告するときは、セッションログに各操作が送った内容と返ってきたフレームがすべて入っています。共有する前に確認してください。USB のフレームに識別子が含まれることがあります。',
     copyLog: 'セッションログをコピー',
     copied: 'コピーしました',
     copyFailed: 'コピーできませんでした',
     saveAs: 'このデバイスを保存する名前',
     save: '保存',
     labelPlaceholder: 'ラベル',
+    components: {
+      title: 'ホルダーとケース',
+      case: 'ケース',
+      holder: 'ホルダー',
+      caseChip: 'ケース：{{model}}',
+      holderChip: 'ホルダー：{{model}}',
+      mixed: 'ホルダーとケースが別モデルです。設定はホルダーに従います。',
+    },
     rows: {
       productNumber: '製品番号',
       stickFirmware: 'スティックのファームウェア',
@@ -203,6 +216,7 @@ export const ja = {
     missing: {
       unknownModel: '機種がわかると設定が表示されます。',
       notOn: '{{model}} にない機能: {{features}}。',
+      notOnHolder: '{{holder}} ホルダーでは使えません：{{features}}。',
       separator: '、',
       brightness: '明るさ',
       vibration: 'バイブレーション',
@@ -270,6 +284,7 @@ export const ja = {
   },
   error: {
     transport: '通信エラー: {{detail}}',
+    timeout: 'デバイスから時間内に応答がありませんでした',
     encode: 'プロトコルの符号化エラー: {{detail}}',
     decode: 'プロトコルの復号エラー: {{detail}}',
     unsupported: '対応していない操作: {{detail}}',
@@ -279,14 +294,18 @@ export const ja = {
     notConnectedDemo: '接続していません。デバイスを接続するか、シミュレーターで試してください。',
     alreadyConnected: 'すでに接続しています。先に切断してください。',
     connecting: '接続を試みている最中です。',
-    insecure: 'Bluetooth は安全なページでしか使えません。Sphere を HTTPS か localhost で開いてください。',
+    insecure: 'Bluetooth は安全なページでしか使えません。IGOOSE を HTTPS か localhost で開いてください。',
+    insecureUsb: 'USB は安全なページでしか使えません。HTTPS か localhost でこのページを開いてください。',
+    noWebHid:
+      'このブラウザには WebHID がありません。パソコンの Chrome、Edge、Opera を使ってください。',
+    usbNotSaved: 'USB デバイスは保存できません。connect usb で接続してください。',
     noBluetooth:
       'このブラウザには Web Bluetooth がありません。パソコンか Android の Chrome、Edge、Opera、または iPhone と iPad の Bluefy を使ってください。',
     noneSelected: 'デバイスが選ばれませんでした。',
     blocked: 'ブラウザが要求を止めました。ボタンから接続を始めてください。',
     couldNotConnect:
       '接続できませんでした（{{detail}}）。デバイスを起こして近くに置き、IQOS アプリが接続していれば閉じてください。',
-    simulatorMissing: 'シミュレーターは debug build にしか入っていません。',
+    simulatorMissing: 'シミュレーターは利用できません。',
     languageUnavailable: '{{name}} を読み込めませんでした。表示はそのままです。',
     simulatedNotSaved: 'シミュレーターのデバイスは保存できません。',
     identifiesAs: 'このデバイスは {{model}} と名乗っています。',
@@ -298,6 +317,8 @@ export const ja = {
       empty: 'ラベルが空です',
       tooLong: 'ラベルは {{max}} 文字までです',
       characters: 'ラベルに使えるのは文字、数字、「.」「_」「-」です',
+      leadingDash: 'ラベルの先頭に「-」は使えません',
+      usb: 'usb は USB 接続用の予約語なのでラベルに使えません',
       reserved: '{{label}} は機種名なのでラベルに使えません',
     },
   },

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   SIMULATOR_MARKERS,
   bundleCode,
@@ -11,27 +12,31 @@ import {
 } from './support';
 
 /**
- * The production build: what `pnpm build` writes and a host serves. It has
- * no simulator, so these tests cover everything that needs no device. With
- * `SPHERE_URL` set they run against that host instead of a local preview.
+ * The production build: what `pnpm build` writes and a host serves, simulator
+ * included. With `SPHERE_URL` set these tests run against that host instead
+ * of a local preview.
  */
+
+const VERSION = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version;
 
 test('loads under its security policy without leaving its origin', async ({ page, baseURL }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
 
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Sphere' })).toBeVisible();
-  await expect(page.locator('#version')).toHaveText(/^\d+\.\d+\.\d+$/);
-  // The globe is drawn, not downloaded: some of its dots must be lit.
-  const litPixels = await page.locator('#sphere canvas').evaluate((canvas: HTMLCanvasElement) => {
+  await page.goto('./');
+  await expect(page.getByRole('heading', { name: 'IGOOSE' })).toBeVisible();
+  await expect(page.locator('#version')).toHaveText(VERSION);
+  // The mascot is drawn, not downloaded: some of its pixels must be lit.
+  const litPixels = await page.locator('#mascot canvas').evaluate((canvas: HTMLCanvasElement) => {
     const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
     let lit = 0;
     for (let index = 3; index < data.length; index += 4) if ((data[index] ?? 0) > 200) lit++;
     return lit;
   });
   expect(litPixels).toBeGreaterThan(1000);
-  // Sphere is a control surface: there is no console to type into.
+  // IGOOSE is a control surface: there is no console to type into.
   await expect(page.locator('input')).toHaveCount(0);
 
   await expectSecurityPolicy(page);
@@ -42,41 +47,90 @@ test('loads under its security policy without leaving its origin', async ({ page
 });
 
 test('the policy really blocks network requests and inline script', async ({ page, problems }) => {
-  await page.goto('/');
+  await page.goto('./');
   const blocked = await page.evaluate(async () => {
     const violations: string[] = [];
-    document.addEventListener('securitypolicyviolation', (event) => {
+    const record = (event: SecurityPolicyViolationEvent): void => {
       violations.push(event.effectiveDirective);
-    });
+    };
+    document.addEventListener('securitypolicyviolation', record);
     const fetched = await fetch('https://example.com/').then(
       () => 'allowed',
       () => 'blocked',
     );
+    let inline = 'allowed';
+    try {
+      const script = document.createElement('script');
+      script.textContent = 'window.__inlineScriptRan = true;';
+      document.head.append(script);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      inline = (window as unknown as { __inlineScriptRan?: boolean }).__inlineScriptRan === true ? 'allowed' : 'blocked';
+    } catch {
+      inline = 'blocked';
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    return { fetched, violations };
+    document.removeEventListener('securitypolicyviolation', record);
+    return { fetched, inline, violations };
   });
   expect(blocked.fetched).toBe('blocked');
+  expect(blocked.inline).toBe('blocked');
   expect(blocked.violations).toContain('connect-src');
 
-  // The probe above is expected to complain; it is not a defect.
+  // The probes above are expected to complain; they are not defects.
   problems.length = 0;
 });
 
-test('ships without the simulator', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Connect a device' })).toBeVisible();
+test('starts the goose easter egg after three clicks', async ({ page }) => {
+  await page.goto('./');
+  const mascot = page.locator('#mascot');
+  await expect(mascot).toHaveRole('button');
+  await expect(mascot).toHaveAttribute('aria-label', 'IGOOSE goose');
+  await mascot.click();
+  await mascot.click();
+  await expect(mascot).not.toHaveAttribute('data-egg', 'puffing');
+  await mascot.click();
+  await expect(mascot).toHaveAttribute('data-egg', 'puffing');
+  await expect(mascot).not.toHaveAttribute('data-egg', 'puffing', { timeout: 7000 });
+});
 
-  // No way in: no button for it, and the model pictures are not controls.
-  await expect(page.getByRole('button', { name: /simulat/i })).toHaveCount(0);
+test('starts the goose easter egg from the keyboard', async ({ page }) => {
+  await page.goto('./');
+  const mascot = page.locator('#mascot');
+  await mascot.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(mascot).toHaveAttribute('data-egg', 'puffing');
+});
+
+test('ends the goose easter egg under reduced motion', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    reducedMotion: 'reduce',
+    ...(baseURL === undefined ? {} : { baseURL }),
+  });
+  const page = await context.newPage();
+  await page.goto('./');
+  const mascot = page.locator('#mascot');
+  await mascot.click();
+  await mascot.click();
+  await mascot.click();
+  await expect(mascot).toHaveAttribute('data-egg', 'puffing');
+  await expect(mascot).not.toHaveAttribute('data-egg', 'puffing', { timeout: 4000 });
+  await context.close();
+});
+
+test('ships the simulator in the production build', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Simulator' })).toBeVisible();
   await expect(page.locator('.model-tile')).toHaveCount(6);
-  await expect(page.locator('button.model-tile')).toHaveCount(0);
-  await expect(page.locator('body')).not.toContainText(/simulat/i);
+  await expect(page.locator('button.model-tile')).toHaveCount(6);
 
-  // And nothing behind it: the simulated device's own code is not in the bundle.
+  // And the simulated device's own code is in the bundle a host serves.
   const code = live === null ? bundleCode('dist') : await servedCode(page);
   expect(code.length).toBeGreaterThan(10_000);
   for (const marker of SIMULATOR_MARKERS) {
-    expect(code.includes(marker), `"${marker}" in the production bundle`).toBe(false);
+    expect(code.includes(marker), `"${marker}" missing from the production bundle`).toBe(true);
   }
   await expectNoSidewaysScroll(page);
 });
@@ -88,7 +142,7 @@ test('keeps saved devices across visits and can forget them', async ({ page }) =
     const device = { id: 'opaque-id', name: 'IQOS ILUMA i', model: 'iluma-i' };
     localStorage.setItem('sphere.devices.v1', JSON.stringify({ last: device, devices: { minera: device } }));
   });
-  await page.goto('/');
+  await page.goto('./');
 
   const saved = page.locator('#saved-devices');
   await expect(saved).toContainText('minera');
@@ -107,7 +161,7 @@ test('never renders stored text as markup', async ({ page }) => {
     const device = { id: 'x', name: '<img src=x onerror=alert(1)>', model: 'iluma-i' };
     localStorage.setItem('sphere.devices.v1', JSON.stringify({ last: device, devices: { ok: device } }));
   });
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('#saved-devices')).toContainText('<img src=x onerror=alert(1)>');
   expect(await page.locator('#saved-devices img').count()).toBe(0);
 });
@@ -115,26 +169,56 @@ test('never renders stored text as markup', async ({ page }) => {
 test('says so when the browser has no Web Bluetooth', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, 'bluetooth', { get: () => undefined });
+    Object.defineProperty(Navigator.prototype, 'hid', { get: () => undefined });
   });
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('#support-notice')).toContainText('no Web Bluetooth');
   await expect(page.locator('#support-notice')).toContainText('On an iPhone or iPad, use Bluefy.');
-  await expect(page.locator('#support-notice')).not.toContainText(/simulat/i);
-  await expect(page.getByRole('button', { name: 'Connect a device' })).toBeHidden();
+  await expect(page.locator('#support-notice')).toContainText('The simulated device still works here.');
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeDisabled();
+  await expect(page.locator('#connect-all-button')).toBeDisabled();
 });
 
-test('serves the picture that link previews show', async ({ page }) => {
-  await page.goto('/');
+test('offers the USB connection when WebHID exists', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeEnabled();
+});
+
+test('disables only the transport the browser cannot offer', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'bluetooth', { get: () => undefined });
+  });
+  await page.goto('./');
+  await expect(page.locator('#support-notice')).toBeVisible();
+  await expect(page.locator('#support-notice')).toContainText('no Web Bluetooth');
+  await expect(page.locator('#support-notice')).not.toContainText('WebHID');
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (BT)' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect (USB)' })).toBeEnabled();
+});
+
+test('serves the picture that link previews show', async ({ page, baseURL }) => {
+  await page.goto('./');
   const address = await page.locator('meta[property="og:image"]').getAttribute('content');
-  // The page names it by its public address. Ask this site for the same path.
+  // The page names it by its public address. Ask this site for the same file
+  // under the base path it is being served from, which locally is the root.
   expect(address).toMatch(/^https:\/\//);
-  const response = await page.request.get(new URL(address ?? '').pathname);
+  expect(new URL(address ?? '').pathname.endsWith('/social-preview.png')).toBe(true);
+  const picture = new URL('social-preview.png', baseURL ?? '');
+  const response = await page.request.get(picture.href);
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-type']).toBe('image/png');
 });
 
 test('a visitor can choose a language and find it again', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.locator('#language').selectOption('ja');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
@@ -144,15 +228,15 @@ test('a visitor can choose a language and find it again', async ({ page }) => {
 });
 
 test('?lang= opens the page in that language without saving it', async ({ page }) => {
-  await page.goto('/?lang=ko');
+  await page.goto('./?lang=ko');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   await expect(page.locator('#language')).toHaveValue('ko');
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
 
 test('a choice made on the page outlives the ?lang= it was opened with', async ({ page }) => {
-  await page.goto('/?lang=ko');
+  await page.goto('./?lang=ko');
   await page.locator('#language').selectOption('it');
   await expect(page.locator('html')).toHaveAttribute('lang', 'it');
   expect(new URL(page.url()).search).toBe('');
@@ -161,7 +245,7 @@ test('a choice made on the page outlives the ?lang= it was opened with', async (
 });
 
 test('the page is covered until it is drawn, then shown', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('main[data-mounted]')).toBeVisible();
   await expect(page.locator('html')).not.toHaveAttribute('data-boot');
   await expect(page.locator('.lede')).toBeVisible();
@@ -170,14 +254,14 @@ test('the page is covered until it is drawn, then shown', async ({ page }) => {
 test('the page can be read without JavaScript', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, ...(baseURL ? { baseURL } : {}) });
   const page = await context.newPage();
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('.lede')).toBeVisible();
   await context.close();
 });
 
 test('the page shows itself even if its script never runs', async ({ page, problems }) => {
   await page.route('**/*.js', (route) => route.abort());
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('.lede')).toBeHidden();
   await expect(page.locator('.lede')).toBeVisible({ timeout: 8000 });
   // The browser reports the script it was refused; that is this test's own doing.
@@ -197,12 +281,12 @@ test('fetches a dictionary only for the language it is shown in', async ({ page 
     return seen;
   };
 
-  const english = await scripts('/');
-  const japanese = await scripts('/?lang=ja');
+  const english = await scripts('./');
+  const japanese = await scripts('./?lang=ja');
   expect(japanese.length).toBe(english.length + 1);
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
   await expect(page.locator('.lede')).toContainText('IQOS ILUMA を設定できます');
-  await expect(page.locator('#connect-button')).toHaveText('デバイスを接続');
+  await expect(page.locator('#connect-button')).toHaveText('接続 (BT)');
 });
 
 test('fetches the fonts of a language only when the page is in it', async ({ page }) => {
@@ -219,23 +303,24 @@ test('fetches the fonts of a language only when the page is in it', async ({ pag
     return seen;
   };
 
-  const english = await fonts('/');
-  expect(english.some((name) => /^(dots|text)-/.test(name)), english.join(' ')).toBe(false);
+  const english = await fonts('./');
+  expect(english.some((name) => /^openmono-(regular|semibold)-.*\.woff2$/.test(name)), english.join(' ')).toBe(true);
+  expect(english.some((name) => /^text-/.test(name)), english.join(' ')).toBe(false);
 
-  const japanese = await fonts('/?lang=ja');
-  expect(japanese.some((name) => name.startsWith('dots-ja')), japanese.join(' ')).toBe(true);
+  const japanese = await fonts('./?lang=ja');
+  expect(japanese.some((name) => /^openmono-(regular|semibold)-.*\.woff2$/.test(name)), japanese.join(' ')).toBe(true);
   expect(japanese.some((name) => name.startsWith('text-ja')), japanese.join(' ')).toBe(true);
   await expectNoSidewaysScroll(page);
 });
 
-for (const locale of ['ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
+for (const locale of ['de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it']) {
   test(`${locale}: the page is in that language and fits the screen`, async ({ page, baseURL }) => {
     const requests: string[] = [];
     page.on('request', (request) => requests.push(request.url()));
-    await page.goto(`/?lang=${locale}`);
+    await page.goto(`./?lang=${locale}`);
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expect(page.locator('#language')).toHaveValue(locale);
-    await expect(page.locator('#connect-button')).not.toHaveText('Connect a device');
+    await expect(page.locator('#connect-button')).not.toHaveText('Connect (BT)');
     await page.evaluate(() => document.fonts.ready);
     for (const url of requests) expect(url.startsWith(baseURL ?? ''), url).toBe(true);
     await expectNoSidewaysScroll(page);
@@ -249,12 +334,12 @@ test('opens in English when the dictionary asked for cannot be fetched', async (
     refused++;
     return route.abort();
   });
-  await page.goto('/?lang=ja');
+  await page.goto('./?lang=ja');
   await expect(page.locator('main[data-mounted]')).toBeVisible();
   expect(refused).toBeGreaterThan(0);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.locator('#language')).toHaveValue('en');
-  await expect(page.locator('#connect-button')).toHaveText('Connect a device');
+  await expect(page.locator('#connect-button')).toHaveText('Connect (BT)');
   await expect(page.locator('.lede')).toBeVisible();
   // The browser reports the script it was refused; that is this test's own doing.
   problems.length = 0;

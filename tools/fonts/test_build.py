@@ -35,6 +35,6 @@ def test_reads_chars_json_as_utf8_whatever_the_locale(tmp_path):
         check=True,
     )
     encoding, read = result.stdout.splitlines()
-    if encoding.lower().replace("-", "") in {"utf8", "ascii", "ansi_x3.41968"}:
-        pytest.skip(f"no {LATIN1} locale on this host")
+    if encoding.lower().replace("-", "") == "utf8":
+        pytest.skip(f"no non-UTF-8 locale on this host")
     assert read == ascii({"zh-Hant": "電"})

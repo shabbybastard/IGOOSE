@@ -38,10 +38,10 @@ export async function expectNoSidewaysScroll(page: Page): Promise<void> {
 
 /**
  * Strings that only the simulated device's own code contains. The production
- * bundle must have none of them and the debug bundle all of them: the second
- * half is what keeps the first from passing by accident after a rename.
+ * bundle ships the simulator, so every one of them must be in it; the check
+ * keeps the feature from being dropped by a future build change.
  */
-export const SIMULATOR_MARKERS = ['Sphere simulator', 'SIM-0001', 'SIMCHARGER', '0.0.0-sim'] as const;
+export const SIMULATOR_MARKERS = ['IGOOSE simulator', 'SIM-0001', 'SIMCHARGER', '0.0.0-sim'] as const;
 
 /** All JavaScript a build ships, every chunk, read from its output directory. */
 export function bundleCode(outDir: string): string {
@@ -99,28 +99,7 @@ export function scriptUrls(page: Page): Promise<string[]> {
 
 export type HeaderRule = readonly [name: string, value: string];
 
-/**
- * `public/_headers`, parsed: each path pattern with the headers it asks for.
- * The file is the single statement of what a host must send.
- */
-export function headerRules(): ReadonlyMap<string, readonly HeaderRule[]> {
-  const rules = new Map<string, HeaderRule[]>();
-  let current: HeaderRule[] | undefined;
-  for (const line of readFileSync(join(process.cwd(), 'public', '_headers'), 'utf8').split('\n')) {
-    if (line.trim() === '' || line.startsWith('#')) continue;
-    if (!/^\s/.test(line)) {
-      current = [];
-      rules.set(line.trim(), current);
-      continue;
-    }
-    const colon = line.indexOf(':');
-    if (current === undefined || colon < 0) throw new Error(`public/_headers: cannot read "${line}"`);
-    current.push([line.slice(0, colon).trim(), line.slice(colon + 1).trim()]);
-  }
-  return rules;
-}
-
-/** The policy both builds must carry: the debug build is not a looser one. */
+/** The policy the built page must carry. */
 export async function expectSecurityPolicy(page: Page): Promise<void> {
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(policy).toContain("default-src 'none'");

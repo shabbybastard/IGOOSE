@@ -2,9 +2,9 @@ import type { DeviceInfo } from '../protocol/gatt';
 import type { DeviceModel } from '../protocol/model';
 import type { Transport, WireEvent } from './session';
 
-/** A connected device: an SCP transport plus what GATT offers besides it. */
+/** A connected device: an SCP transport plus what the link offers besides it. */
 export interface DeviceLink {
-  readonly kind: 'ble' | 'simulated';
+  readonly kind: 'ble' | 'usb' | 'simulated';
   /** Browser-scoped device identifier. Opaque, and different on every origin. */
   readonly id: string;
   /** Advertised name, e.g. `IQOS ILUMA i`. */
@@ -22,7 +22,9 @@ export interface LinkHooks {
   readonly onDisconnect?: (reason: string) => void;
 }
 
-export type BluetoothSupport = 'ok' | 'unsupported' | 'insecure';
+export type LinkSupport = 'ok' | 'unsupported' | 'insecure';
+
+export type BluetoothSupport = LinkSupport;
 
 export interface OpenRequest {
   /** A device seen before: reconnect to it without listing everything nearby. */
@@ -32,16 +34,22 @@ export interface OpenRequest {
 }
 
 /**
- * Opens simulated devices. Only debug builds wire one in, so a production
- * bundle carries no simulator at all.
+ * Opens simulated devices. The app wires one in on every build, including
+ * production; tests may omit it.
  */
 export interface SimulatorGateway {
   /** Open a simulated `model`. `unknown` is a device whose name names no model. */
   open(model: DeviceModel, hooks: LinkHooks): DeviceLink;
 }
 
-/** How the app reaches real hardware. Absent in tests and unsupported browsers. */
+/** How the app reaches real hardware over Web Bluetooth. Absent in tests and unsupported browsers. */
 export interface BluetoothGateway {
   support(): BluetoothSupport;
   open(request: OpenRequest, hooks: LinkHooks): Promise<DeviceLink>;
+}
+
+/** How the app reaches real hardware over WebHID. Absent where WebHID does not exist. */
+export interface HidGateway {
+  support(): LinkSupport;
+  open(hooks: LinkHooks): Promise<DeviceLink>;
 }

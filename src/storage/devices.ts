@@ -6,12 +6,23 @@
  * numbers, product numbers or usage data are written to storage.
  */
 import { usageError } from '../protocol/errors';
-import { type DeviceModel, KNOWN_MODELS, parseModelSelector } from '../protocol/model';
+import {
+  CHARGER_MODELS,
+  type ChargerModel,
+  type DeviceComponents,
+  type DeviceModel,
+  HOLDER_MODELS,
+  type HolderModel,
+  KNOWN_MODELS,
+  parseModelSelector,
+} from '../protocol/model';
 
 export interface SavedDevice {
   readonly id: string;
   readonly name: string;
   readonly model: DeviceModel;
+  /** Set only when the case and holder differ from the model's standard kit. */
+  readonly components?: DeviceComponents;
 }
 
 export interface DeviceBook {
@@ -40,7 +51,7 @@ export function normalizeLabel(label: string): string {
   return trimmed;
 }
 
-/** Validate a label for saving: printable, short, and not a model name. */
+/** Validate a label for saving: printable, short, and not reserved syntax. */
 export function validateLabel(label: string): string {
   const trimmed = normalizeLabel(label);
   if (trimmed.length > MAX_LABEL_LENGTH) {
@@ -51,6 +62,12 @@ export function validateLabel(label: string): string {
   }
   if (!/^[\p{L}\p{N}._-]+$/u.test(trimmed)) {
     throw usageError('Invalid label: use letters, digits, ".", "_" or "-"', { key: 'error.label.characters' });
+  }
+  if (trimmed.startsWith('-')) {
+    throw usageError('Invalid label: must not start with "-"', { key: 'error.label.leadingDash' });
+  }
+  if (trimmed.toLowerCase() === 'usb') {
+    throw usageError('Invalid label: usb is reserved for USB connections', { key: 'error.label.usb' });
   }
   if (parseModelSelector(trimmed) !== null) {
     throw usageError(`Invalid label: ${trimmed} is reserved for model selection`, {
@@ -147,7 +164,18 @@ function parseDevice(value: unknown): SavedDevice | null {
   const { id, name, model } = value;
   if (!isShortString(id) || !isShortString(name) || typeof model !== 'string') return null;
   const known = model === 'unknown' || (KNOWN_MODELS as readonly string[]).includes(model);
-  return known ? { id, name, model: model as DeviceModel } : null;
+  if (!known) return null;
+  const components = parseComponents(value['components']);
+  return { id, name, model: model as DeviceModel, ...(components === null ? {} : { components }) };
+}
+
+function parseComponents(value: unknown): DeviceComponents | null {
+  if (!isRecord(value)) return null;
+  const { holder, charger } = value;
+  if (typeof holder !== 'string' || typeof charger !== 'string') return null;
+  if (!(HOLDER_MODELS as readonly string[]).includes(holder)) return null;
+  if (!(CHARGER_MODELS as readonly string[]).includes(charger)) return null;
+  return { holder: holder as HolderModel, charger: charger as ChargerModel };
 }
 
 function isValidLabel(label: string): boolean {

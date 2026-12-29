@@ -19,7 +19,7 @@ function lookup(messages: Messages, path: string): unknown {
 }
 
 /** Names, which read the same in every language. */
-const NAMES = /Sphere|iqos_cli|iqos|i One|i Prime|Iluma|One|Prime|\bi\b/g;
+const NAMES = /IGOOSE|Sphere|iqos_cli|iqos|i One|i Prime|Iluma|One|Prime|\bi\b/g;
 
 describe('the words in index.html', () => {
   it('marks only leaf elements, with keys the dictionary has', () => {
@@ -315,7 +315,7 @@ describe('the language switch', () => {
   });
 });
 
-describe.each(['ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it'] as const)('the page in %s', (locale) => {
+describe.each(['de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it'] as const)('the page in %s', (locale) => {
   /** English sentences: any message of two words or more. Names and single words can coincide. */
   const sentences = (messages: Messages): string[] =>
     [...new Set(collect(messages))].filter((text) => /\S\s+\S/.test(text.trim())).map((text) => text.trim());

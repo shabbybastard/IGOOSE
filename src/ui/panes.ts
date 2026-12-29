@@ -1,9 +1,16 @@
 /** The device card, and what the start page lists: functions from state to DOM nodes. */
 import type { AppState, ConnectedDevice } from '../app/state';
 import type { Translate } from '../i18n/i18n';
+import { render } from '../i18n/message';
 import type { Messages } from '../i18n/messages/en';
 import { formatFirmware } from '../protocol/identity';
-import { KNOWN_MODELS, modelLabel, supports } from '../protocol/model';
+import {
+  type DeviceModel,
+  KNOWN_MODELS,
+  isMixedComponents,
+  modelLabel,
+  supportsDevice,
+} from '../protocol/model';
 import { sortedLabels } from '../storage/devices';
 import { type Child, h } from './dom';
 import type { Stage } from './dots';
@@ -27,7 +34,7 @@ interface Row {
   readonly unverified?: boolean;
 }
 
-/** What to show for the serial number, which browsers refuse to read. */
+/** What to show for the serial number: hidden over Bluetooth, reported over USB. */
 function serialText(t: Translate, device: ConnectedDevice): string {
   if (device.info.serialNumber !== undefined) return device.info.serialNumber;
   return t(device.kind === 'ble' ? 'device.serialHidden' : 'device.serialNone');
@@ -37,6 +44,11 @@ type RowName = keyof Messages['device']['rows'];
 
 /** Stands for a voltage reading that failed, where a row's text is compared between draws. */
 const VOLTAGE_FAILED = 'failed';
+
+/** The model as shown to the user, translating the placeholder for an unknown one. */
+export function modelName(t: Translate, model: DeviceModel): string {
+  return model === 'unknown' ? t('device.unknownModel') : modelLabel(model);
+}
 
 function rowsFor(state: AppState, device: ConnectedDevice): Row[] {
   const { t } = state.i18n;
@@ -56,11 +68,13 @@ function rowsFor(state: AppState, device: ConnectedDevice): Row[] {
     statusRow('stickFirmware', status && formatFirmware(status.stickFirmware)),
   ];
   if (status?.holderError !== undefined) {
+    const reason =
+      status.holderErrorMessage === undefined ? status.holderError : render(t, status.holderErrorMessage);
     rows.push({
       ...label('holder'),
-      value: h('span', { class: 'bad', attrs: { title: status.holderError } }, t('device.rows.holderNoAnswer')),
+      value: h('span', { class: 'bad', attrs: { title: reason } }, t('device.rows.holderNoAnswer')),
     });
-  } else if (supports(device.model, 'charge-vibration')) {
+  } else if (supportsDevice(device.model, device.components, 'charge-vibration')) {
     rows.push(
       statusRow('holderProduct', status?.holderProductNumber),
       statusRow('holderFirmware', status?.holderFirmware && formatFirmware(status.holderFirmware)),
@@ -104,12 +118,18 @@ function rowsFor(state: AppState, device: ConnectedDevice): Row[] {
   return rows;
 }
 
-/** Whether `text` differs from what the row showed when the command began. */
-function changedSince(memory: Memory, key: string, text: string | undefined): boolean {
-  if (text === undefined) return false;
+/** Classes for a reading that differs from when the command began. */
+function changedClass(memory: Memory, key: string, text: string | undefined): string {
+  if (text === undefined) return '';
   const before = memory.baseline.get(key);
   memory.latest.set(key, text);
-  return before !== undefined && before !== text;
+  if (before === undefined || before === text) {
+    memory.animated.delete(key);
+    return '';
+  }
+  const fresh = memory.animated.get(key) !== text;
+  memory.animated.set(key, text);
+  return fresh ? 'changed' : 'changed settled';
 }
 
 function batteryReading(state: AppState, ui: PaneUi): HTMLElement {
@@ -120,10 +140,10 @@ function batteryReading(state: AppState, ui: PaneUi): HTMLElement {
     const pending = h('span', { class: 'battery-label' }, t('device.batteryPending'));
     return h('p', { class: 'battery' }, pending, placeholder);
   }
-  const changed = changedSince(ui.memory, 'battery', String(level));
+  const changed = changedClass(ui.memory, 'battery', String(level));
   const reading = h(
     'span',
-    { class: `battery-level dot-text${changed ? ' changed' : ''}`, attrs: { id: 'battery-level' } },
+    { class: `battery-level dot-text${changed === '' ? '' : ` ${changed}`}`, attrs: { id: 'battery-level' } },
     String(level),
     h('span', { class: 'battery-unit' }, '%'),
   );
@@ -149,7 +169,7 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
     'device',
     DEVICE_COLUMNS,
     DEVICE_ROWS,
-    deviceScene(device.model, { level, finding: state.finding }),
+    deviceScene(device.model, { level, finding: state.finding }, device.components),
   );
   const hero = h(
     'div',
@@ -161,7 +181,7 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
         attrs: {
           role: 'img',
           'aria-label': t('device.art', {
-            model: modelLabel(device.model),
+            model: modelName(t, device.model),
             battery: level === null ? t('device.artUnknown') : t('device.artLevel', { level }),
           }),
         },
@@ -176,8 +196,18 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
       h(
         'p',
         { class: 'chips' },
-        h('span', { class: 'chip' }, modelLabel(device.model)),
-        h('span', { class: 'chip' }, t(device.kind === 'ble' ? 'device.bluetooth' : 'device.simulated')),
+        ...chipsFor(device, t),
+        h(
+          'span',
+          { class: 'chip' },
+          t(
+            device.kind === 'ble'
+              ? 'device.bluetooth'
+              : device.kind === 'usb'
+                ? 'device.usb'
+                : 'device.simulated',
+          ),
+        ),
         device.label === undefined ? null : h('span', { class: 'chip' }, device.label),
       ),
     ),
@@ -186,12 +216,12 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
   const rows = rowsFor(state, device);
   const list = h('dl', { class: 'registers' });
   for (const row of rows) {
-    const changed = changedSince(ui.memory, row.key, row.text);
+    const changed = changedClass(ui.memory, row.key, row.text);
     list.append(
       h('dt', {}, row.label),
       h(
         'dd',
-        { class: changed ? 'changed' : '' },
+        { class: changed },
         row.value,
         row.unverified ? h('span', { class: 'unverified', attrs: { title: t('device.unverified') } }, ' *') : null,
       ),
@@ -206,7 +236,11 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
       attrs: { open: ui.detailsOpen },
       on: {
         toggle: (event) => {
-          ui.detailsOpen = (event.currentTarget as HTMLDetailsElement).open;
+          const element = event.currentTarget as HTMLDetailsElement;
+          // A delayed toggle from a details element replaced by a redraw must
+          // not overwrite the state of the one now on the page.
+          if (!element.isConnected) return;
+          ui.detailsOpen = element.open;
         },
       },
     },
@@ -238,10 +272,11 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
 
   return [
     hero,
+    componentsPanel(device, t),
     device.kind === 'simulated'
       ? h('p', { class: 'device-note' }, t('device.simulatedNote'))
       : null,
-    device.detectedModel === 'unknown' ? modelPicker(device, run, t) : null,
+    device.model === 'unknown' ? modelPicker(device, run, t) : null,
     h(
       'div',
       { class: 'actions' },
@@ -255,6 +290,37 @@ export function devicePane(state: AppState, run: Run, ui: PaneUi): Child[] {
     ),
     details,
   ];
+}
+
+/** The model chips: case and holder for a two-piece kit, the whole model otherwise. */
+function chipsFor(device: ConnectedDevice, t: Translate): Child[] {
+  const parts = device.components;
+  if (parts === null) return [h('span', { class: 'chip' }, modelName(t, device.model))];
+  return [
+    h('span', { class: 'chip' }, t('device.components.caseChip', { model: modelLabel(parts.charger) })),
+    h('span', { class: 'chip' }, t('device.components.holderChip', { model: modelLabel(parts.holder) })),
+  ];
+}
+
+/** The case and holder of a two-piece kit, as detected from the device. */
+function componentsPanel(device: ConnectedDevice, t: Translate): HTMLElement | null {
+  const parts = device.components;
+  if (parts === null) return null;
+  const row = (label: string, value: string): HTMLElement =>
+    h(
+      'div',
+      { class: 'component-row' },
+      h('span', { class: 'component-label' }, label),
+      h('span', { class: 'component-value' }, value),
+    );
+  return h(
+    'section',
+    { class: 'components-card', attrs: { 'aria-label': t('device.components.title') } },
+    h('h3', { class: 'card-title dot-text' }, t('device.components.title')),
+    row(t('device.components.case'), modelLabel(parts.charger)),
+    row(t('device.components.holder'), modelLabel(parts.holder)),
+    isMixedComponents(parts) ? h('p', { class: 'component-note' }, t('device.components.mixed')) : null,
+  );
 }
 
 function modelPicker(device: ConnectedDevice, run: Run, t: Translate): HTMLElement {
@@ -351,12 +417,15 @@ export function savedDevices(state: AppState, run: Run): Child[] {
   const { book } = state;
   const { t } = state.i18n;
   const labels = sortedLabels(book);
+  const unavailable = state.support !== 'ok' || state.phase === 'connecting';
   if (labels.length === 0 && book.last === undefined) return [];
 
   const list = h('ul', { class: 'saved' });
   for (const label of labels) {
     const device = book.devices[label];
     if (device === undefined) continue;
+    const connect = button(`connect-${label}`, t('saved.connect'), () => run(`connect ${label}`));
+    connect.disabled = unavailable;
     list.append(
       h(
         'li',
@@ -365,9 +434,9 @@ export function savedDevices(state: AppState, run: Run): Child[] {
           'div',
           { class: 'saved-id' },
           h('span', { class: 'saved-label' }, label),
-          h('span', { class: 'saved-name' }, `${device.name} (${modelLabel(device.model)})`),
+          h('span', { class: 'saved-name' }, `${device.name} (${modelName(t, device.model)})`),
         ),
-        button(`connect-${label}`, t('saved.connect'), () => run(`connect ${label}`)),
+        connect,
         button(`forget-${label}`, t('saved.forget'), () => run(`device remove ${label}`), 'quiet'),
       ),
     );
@@ -378,21 +447,23 @@ export function savedDevices(state: AppState, run: Run): Child[] {
     children.push(h('h2', { class: 'card-title dot-text' }, t('saved.title')), list);
   }
   if (book.last !== undefined) {
+    const reconnect = h(
+      'button',
+      {
+        class: 'link',
+        key: 'reconnect',
+        attrs: { type: 'button' },
+        on: { click: () => run('connect --last') },
+      },
+      t('saved.reconnect'),
+    );
+    reconnect.disabled = unavailable;
     children.push(
       h(
         'p',
         { class: 'last-device' },
         t('saved.last', { name: book.last.name }),
-        h(
-          'button',
-          {
-            class: 'link',
-            key: 'reconnect',
-            attrs: { type: 'button' },
-            on: { click: () => run('connect --last') },
-          },
-          t('saved.reconnect'),
-        ),
+        reconnect,
       ),
     );
   }

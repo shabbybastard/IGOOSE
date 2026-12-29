@@ -2,7 +2,7 @@
 import type { AppState } from '../app/state';
 import type { Translate } from '../i18n/i18n';
 import type { MessageKey } from '../i18n/messages/en';
-import { type Capability, modelLabel, supports } from '../protocol/model';
+import { type Capability, isMixedComponents, modelLabel, supportsDevice } from '../protocol/model';
 import { type Child, h } from './dom';
 import {
   type Feature,
@@ -49,8 +49,9 @@ export function settingsPane(state: AppState, run: Run, ui: PaneUi): Child[] {
   const device = state.device;
   if (device === null) return [];
   const { t } = state.i18n;
-  const can = (capability: Capability): boolean => supports(device.model, capability);
-  const { allInOne } = deviceForm(device.model);
+  const can = (capability: Capability): boolean =>
+    supportsDevice(device.model, device.components, capability);
+  const { allInOne } = deviceForm(device.model, device.components);
   const features: Feature[] = [];
 
   if (can('brightness')) {
@@ -296,6 +297,9 @@ export function settingsPane(state: AppState, run: Run, ui: PaneUi): Child[] {
   });
 
   const children: Child[] = [
+    ...(isMixedComponents(device.components)
+      ? [h('p', { class: 'notice', attrs: { id: 'components-notice' } }, t('device.components.mixed'))]
+      : []),
     h(
       'nav',
       { class: 'jump', attrs: { 'aria-label': t('settings.nav') } },
@@ -317,10 +321,15 @@ export function settingsPane(state: AppState, run: Run, ui: PaneUi): Child[] {
         { class: 'footnote' },
         device.model === 'unknown'
           ? t('settings.missing.unknownModel')
-          : t('settings.missing.notOn', {
-              model: modelLabel(device.model),
-              features: missing.join(t('settings.missing.separator')),
-            }),
+          : isMixedComponents(device.components) && device.components !== null
+            ? t('settings.missing.notOnHolder', {
+                holder: modelLabel(device.components.holder),
+                features: missing.join(t('settings.missing.separator')),
+              })
+            : t('settings.missing.notOn', {
+                model: modelLabel(device.model),
+                features: missing.join(t('settings.missing.separator')),
+              }),
       ),
     );
   }

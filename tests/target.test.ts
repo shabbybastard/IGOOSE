@@ -2,19 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { liveTarget } from '../e2e/target';
 
 describe('liveTarget', () => {
-  it('is null when no address is given: the tests build and serve their own copies', () => {
+  it('is null when no address is given: the tests build and serve their own site', () => {
     expect(liveTarget(undefined)).toBeNull();
   });
 
-  it('accepts an HTTPS origin', () => {
+  it('accepts an HTTPS origin, keeping a trailing slash for relative navigation', () => {
     expect(liveTarget('https://sphere.example')).toEqual({
-      baseURL: 'https://sphere.example',
+      baseURL: 'https://sphere.example/',
       loopback: false,
     });
   });
 
-  it('drops a trailing slash and keeps a port', () => {
-    expect(liveTarget('https://sphere.example:8443/')?.baseURL).toBe('https://sphere.example:8443');
+  it('accepts a project page path such as GitHub Pages and normalizes its slash', () => {
+    expect(liveTarget('https://user.github.io/repo')).toMatchObject({
+      baseURL: 'https://user.github.io/repo/',
+      loopback: false,
+    });
+    expect(liveTarget('https://user.github.io/repo/')?.baseURL).toBe('https://user.github.io/repo/');
+  });
+
+  it('keeps a port', () => {
+    expect(liveTarget('https://sphere.example:8443/')?.baseURL).toBe('https://sphere.example:8443/');
   });
 
   it('accepts plain HTTP on this machine only, for rehearsing against a local server', () => {
@@ -35,12 +43,11 @@ describe('liveTarget', () => {
     expect(liveTarget('HTTP://LOCALHOST:8787')).toMatchObject({ loopback: true });
   });
 
-  it('refuses anything that is not a bare origin', () => {
+  it('refuses addresses that are not a site address', () => {
     for (const address of [
       '',
       'sphere.example',
       'ftp://sphere.example',
-      'https://sphere.example/app',
       'https://sphere.example/?x=1',
       'https://sphere.example/#top',
       'https://user:secret@sphere.example',

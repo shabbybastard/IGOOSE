@@ -2,11 +2,12 @@
 import type { Command, DeviceAction, ToggleAction, VibrationChanges } from '../console/parse';
 import type { MessageRef } from '../i18n/message';
 import type { MessageKey } from '../i18n/messages/en';
+import { toHex } from '../protocol/bytes';
 import { usageError } from '../protocol/errors';
-import { supports } from '../protocol/model';
+import { registerCommand, registerPayload } from '../protocol/registers';
 import type { VibrationSettings } from '../protocol/vibration';
 import { withDevice, withoutDevice } from '../storage/devices';
-import type { App, FieldKey, FieldValue, Session } from './app';
+import { type App, type FieldKey, type FieldValue, type Session, savedDevice } from './app';
 import { appError, errorRef } from './messages';
 import {
   enabledText,
@@ -24,9 +25,15 @@ const enabledRef = (value: boolean): MessageRef => ({ key: value ? 'value.enable
 export async function runCommand(app: App, command: Command): Promise<void> {
   switch (command.name) {
     case 'help':
-      return app.print(helpLines(app.store.get().device?.model ?? null, app.canSimulate).join('\n'));
+      return app.print(
+        helpLines(
+          app.store.get().device?.model ?? null,
+          app.canSimulate,
+          app.store.get().device?.components ?? null,
+        ).join('\n'),
+      );
     case 'version':
-      return app.print(`sphere ${app.version}`);
+      return app.print(`igoose ${app.version}`);
     case 'clear':
       return app.clearConsole();
     case 'connect':
@@ -73,6 +80,8 @@ export async function runCommand(app: App, command: Command): Promise<void> {
       return smartGesture(app, command.enabled);
     case 'flexbattery':
       return flexbattery(app, command.mode, command.pause);
+    case 'register':
+      return readRegister(app, command.address, command.register);
   }
 }
 
@@ -210,7 +219,7 @@ function applyVibrationChanges(
     puffEnd: changes.puffend ?? current.puffEnd,
     terminated: changes.terminated ?? current.terminated,
   };
-  return supports(session.device.model, 'charge-vibration')
+  return session.iqos.supports('charge-vibration')
     ? { ...core, charge: changes.charge ?? current.charge ?? false }
     : core;
 }
@@ -273,6 +282,17 @@ async function flexbattery(
   await readBack(app, 'flexbattery', () => iqos.readFlexbattery());
 }
 
+async function readRegister(app: App, address: number, register: number): Promise<void> {
+  const { link } = app.session();
+  const frame = await link.transport.request(registerCommand(address, register));
+  const payload = registerPayload(frame);
+  const where = `${address.toString(16).toUpperCase().padStart(2, '0')}:${register
+    .toString(16)
+    .toUpperCase()
+    .padStart(2, '0')}`;
+  app.print(`${where} -> ${payload.length === 0 ? '(empty)' : toHex(payload)}`);
+}
+
 function device(app: App, action: DeviceAction): void {
   const { book } = app.store.get();
   switch (action.kind) {
@@ -284,7 +304,10 @@ function device(app: App, action: DeviceAction): void {
       if (connected.kind === 'simulated') {
         throw appError('usage', { key: 'error.simulatedNotSaved' });
       }
-      const saved = { id: connected.id, name: connected.name, model: connected.model };
+      if (connected.kind === 'usb') {
+        throw appError('usage', { key: 'error.usbNotSaved' });
+      }
+      const saved = savedDevice(connected);
       app.setBook(withDevice(book, action.label, saved));
       return app.say({ key: 'result.labelSaved', params: { label: action.label.trim() } });
     }

@@ -123,6 +123,13 @@ describe('parseCommand', () => {
     expect(usage('flexbattery turbo')).toMatch(/Invalid option: turbo/);
   });
 
+  it('refuses trailing arguments on commands that take none', () => {
+    for (const line of ['help now', 'battery now', 'diagnosis now', 'lock now', 'unlock now', 'findmyiqos now', 'exit now', 'quit now']) {
+      expect(() => parseCommand(line), line).toThrow(/Usage:/);
+    }
+    expect(() => parseCommand('device save two words')).toThrow(/spaces/);
+  });
+
   it('parses device memory commands', () => {
     expect(parseCommand('device list')).toEqual({ name: 'device', action: { kind: 'list' } });
     expect(parseCommand('device save minera')).toEqual({
@@ -186,6 +193,11 @@ describe('device book', () => {
     expect(validateLabel('机-1')).toBe('机-1');
     expect(() => normalizeLabel('   ')).toThrow(/must not be empty/);
     expect(() => validateLabel('iluma')).toThrow(/reserved for model selection/);
+    expect(() => validateLabel('usb')).toThrow(/reserved for USB connections/);
+    expect(() => validateLabel('USB')).toThrow(/reserved for USB connections/);
+    expect(() => validateLabel('-foo')).toThrow(/must not start with/);
+    expect(() => validateLabel('--all')).toThrow(/must not start with/);
+    expect(() => validateLabel('--last')).toThrow(/must not start with/);
     expect(() => validateLabel('ILUMA_I prime')).toThrow(/Invalid label/);
     expect(() => validateLabel('a b')).toThrow(/letters, digits/);
     expect(() => validateLabel('<script>')).toThrow(/letters, digits/);
@@ -226,6 +238,32 @@ describe('device book', () => {
     expect(loadBook(store)).toEqual(book);
   });
 
+  it('keeps a mixed holder and case with a saved device and drops malformed parts', () => {
+    const store = new MemoryStore();
+    const mixed = {
+      ...DEVICE,
+      components: { holder: 'iluma' as const, charger: 'iluma-i' as const },
+    };
+    const book = withDevice(EMPTY_BOOK, 'mixed', mixed);
+    expect(saveBook(store, book)).toBe(true);
+    expect(loadBook(store).devices.mixed?.components).toEqual({ holder: 'iluma', charger: 'iluma-i' });
+
+    store.data.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        devices: {
+          ok: DEVICE,
+          brokenHolder: { ...DEVICE, components: { holder: 'iluma-one', charger: 'iluma-i' } },
+          brokenCharger: { ...DEVICE, components: { holder: 'iluma-i', charger: 'unknown' } },
+        },
+      }),
+    );
+    const loaded = loadBook(store);
+    expect(sortedLabels(loaded)).toEqual(['brokenCharger', 'brokenHolder', 'ok']);
+    expect(loaded.devices.brokenHolder?.components).toBeUndefined();
+    expect(loaded.devices.brokenCharger?.components).toBeUndefined();
+  });
+
   it('survives missing, corrupt and hostile stored data', () => {
     const store = new MemoryStore();
     expect(loadBook(store)).toEqual(EMPTY_BOOK);
@@ -243,6 +281,9 @@ describe('device book', () => {
           ok: DEVICE,
           'bad label': DEVICE,
           iluma: DEVICE,
+          usb: DEVICE,
+          '-foo': DEVICE,
+          '--all': DEVICE,
           missing: { id: '', name: 'n', model: 'iluma' },
           long: { id: 'i'.repeat(200), name: 'n', model: 'iluma' },
           typed: { id: 1, name: 'n', model: 'iluma' },
@@ -298,7 +339,7 @@ describe('lang', () => {
   });
 
   it('refuses a code the page does not speak, and more than one code', () => {
-    const usage = 'Usage: lang [en|ja|zh-Hans|zh-Hant|ko|ru|it]';
+    const usage = 'Usage: lang [en|de|sr|ja|zh-Hans|zh-Hant|ko|ru|it]';
     expect(() => parseCommand('lang xx')).toThrow(usage);
     expect(() => parseCommand('lang ja-JP')).toThrow(usage);
     expect(() => parseCommand('lang ja ko')).toThrow(usage);

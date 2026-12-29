@@ -32,7 +32,7 @@ describe('resolveLocale', () => {
     [['ru'], 'ru'],
     [['it-CH'], 'it'],
     [['en-GB'], 'en'],
-    [['fr', 'de'], 'en'],
+    [['fr', 'de'], 'de'],
     [[], 'en'],
     [['C'], 'en'],
     [['', 'x-bad-', 'ko'], 'ko'],
@@ -132,6 +132,13 @@ describe('an error as a message', () => {
     expect(render(ENGLISH.t, errorRef(error))).toBe(describeError(error));
   });
 
+  it('maps both connect and session timeouts to the localized timeout message', () => {
+    for (const message of ['timed out waiting for the device to answer', 'the device did not answer']) {
+      const ref = errorRef(new SphereError('transport', message));
+      expect(ref).toEqual({ key: 'error.transport', params: { detail: { key: 'error.timeout' } } });
+    }
+  });
+
   it('has no prefix for a mistake in a command', () => {
     const usage = 'Usage: brightness [high|low]';
     expect(render(ENGLISH.t, errorRef(usageError(usage)))).toBe(usage);
@@ -152,6 +159,8 @@ describe('an error as a message', () => {
     ['a long label', () => validateLabel('x'.repeat(33))],
     ['a label with other characters', () => validateLabel('a!b')],
     ['a label that names a model', () => validateLabel('iluma-one')],
+    ['a label that names the USB transport', () => validateLabel('usb')],
+    ['a label starting with a dash', () => validateLabel('-desk')],
     ['one device too many', () => withDevice(full, 'more', { id: 'm', name: 'm', model: 'iluma' })],
     ['a label in two words', () => parseCommand('device save two words')],
   ])('says the same in English as the error it rides on: %s', (_name, act) => {
@@ -195,7 +204,7 @@ const placeholders = (text: string): string[] =>
   [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((match) => match[1] ?? '').sort();
 
 /** The languages that have a dictionary of their own. */
-const TRANSLATED: readonly Locale[] = ['ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it'];
+const TRANSLATED: readonly Locale[] = ['ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it', 'de', 'sr'];
 
 /** Messages that are a name or a bare parameter, and so read the same as in English. */
 const FLEX_NAMES = [
@@ -208,16 +217,48 @@ const FLEX_NAMES = [
 ];
 /** `error.plain` is a bare parameter; `device.art` and the separator are punctuation alone. */
 const SAME_AS_ENGLISH: Readonly<Partial<Record<Locale, readonly string[]>>> = {
-  ja: ['device.bluetooth', 'error.plain'],
+  ja: ['device.bluetooth', 'device.usb', 'error.plain'],
   // FlexPuff and FlexBattery keep their names where no local spelling was found.
-  'zh-Hans': ['error.plain', ...FLEX_NAMES],
-  'zh-Hant': ['error.plain', ...FLEX_NAMES],
-  ko: ['device.art', 'error.plain', 'settings.missing.separator'],
+  'zh-Hans': ['device.usb', 'error.plain', ...FLEX_NAMES],
+  'zh-Hant': ['device.usb', 'error.plain', ...FLEX_NAMES],
+  ko: ['device.art', 'device.usb', 'error.plain', 'settings.missing.separator'],
   ru: [
     'device.art',
     'device.bluetooth',
+    'device.usb',
     'error.plain',
     'page.matrix.flex',
+    'settings.missing.separator',
+    ...FLEX_NAMES,
+  ],
+  // German keeps the official product names; "Details" and "Bluetooth" are the same.
+  de: [
+    'device.art',
+    'device.bluetooth',
+    'device.components.holder',
+    'device.components.holderChip',
+    'device.details',
+    'device.usb',
+    'error.plain',
+    'page.demo',
+    'page.matrix.flex',
+    'settings.flexBattery.optionEco',
+    'settings.flexBattery.optionPerformance',
+    'settings.missing.separator',
+    ...FLEX_NAMES,
+  ],
+  // Serbian keeps the official product names; "Bluetooth" and "USB" are the same.
+  sr: [
+    'device.art',
+    'device.bluetooth',
+    'device.usb',
+    'error.plain',
+    'page.demo',
+    'page.matrix.flex',
+    'result.autostartSet',
+    'result.gestureSet',
+    'settings.flexBattery.optionEco',
+    'settings.flexBattery.optionPerformance',
     'settings.missing.separator',
     ...FLEX_NAMES,
   ],
@@ -225,7 +266,10 @@ const SAME_AS_ENGLISH: Readonly<Partial<Record<Locale, readonly string[]>>> = {
   it: [
     'device.art',
     'device.bluetooth',
+    'device.components.holder',
+    'device.components.holderChip',
     'device.rows.holder',
+    'device.usb',
     'error.plain',
     'page.matrix.flex',
     'page.matrix.no',

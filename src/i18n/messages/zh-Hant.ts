@@ -9,10 +9,12 @@ import type { Messages } from './en';
 export const zhHant = {
   page: {
     skip: '跳到控制區',
-    lede: '在此頁面透過藍牙設定 IQOS ILUMA。不需帳號，不需應用程式，任何資料都不會離開你的瀏覽器。',
-    connect: '連接裝置',
+    mascot: 'IGOOSE 鵝',
+    lede: '透過 USB 或藍牙在此頁面設定 IQOS ILUMA。無需帳號、無需應用程式，任何資料都不會離開瀏覽器。',
+    connect: '連接 (BT)',
+    connectUsb: '連接 (USB)',
     connecting: '連線中',
-    demo: '試用模擬裝置',
+    demo: '模擬器',
     demoLead: '手邊沒有裝置？選擇一個型號，用模擬裝置試試。',
     demoTile: '試用模擬的 {{model}}',
     before: {
@@ -27,8 +29,8 @@ export const zhHant = {
     privacy: {
       title: '哪些內容留在此頁面',
       everything: '全部。此頁面的安全政策禁止網路請求，所以任何內容都無法傳送出去。',
-      labels: '已儲存的裝置標籤和你選擇的語言只存放在此瀏覽器的儲存空間。',
-      serial: '從不讀取序號。瀏覽器會攔截它，Sphere 也不需要它。',
+      labels: '已儲存的裝置標籤、上次連接的藍牙裝置和你選擇的語言只存放在此瀏覽器的儲存空間。',
+      serial: '透過藍牙時，瀏覽器會隱藏序號。透過 USB 時會讀取充電器的序號並顯示在詳細資料中；不會儲存。',
     },
     matrix: {
       title: '各型號支援的功能',
@@ -46,13 +48,13 @@ export const zhHant = {
     deviceHeading: '裝置',
     settingsHeading: '設定',
     credits: {
-      software: 'Sphere 是採用 GPL-3.0 授權的自由軟體，以',
+      forkBefore: ' 是 ',
+      forkAfter: ' 的分支，採用 GPL-3.0 授權的自由軟體，以',
       and: 'crate 和',
       trademark: '為基礎。與 Philip Morris International 無關；IQOS 是該公司的商標。',
-      typefaces:
-        '字型：Doto、Instrument Sans、Fusion Pixel、Noto Sans 和 Geist，皆採用 SIL Open Font License 1.1。',
+      typefaces: '字型：OpenMono、Instrument Sans 和 Sphere Text，皆採用 SIL Open Font License 1.1。',
       licences: '字型授權',
-      drawings: '。裝置圖畫由 Sphere 自行繪製。',
+      drawings: '裝置的像素畫由 IGOOSE 根據官方 IQOS 產品圖片自行繪製。',
     },
   },
   bar: {
@@ -70,7 +72,7 @@ export const zhHant = {
   notice: {
     unsupported:
       '此瀏覽器沒有 Web Bluetooth，無法連接裝置。請在電腦或 Android 上使用 Chrome、Edge 或 Opera。在 iPhone 或 iPad 上請使用 Bluefy。',
-    insecure: '藍牙只能在安全頁面上使用。請透過 HTTPS 或 localhost 開啟 Sphere。',
+    insecure: '藍牙只能在安全頁面上使用。請透過 HTTPS 或 localhost 開啟 IGOOSE。',
     simulatorStillWorks: '模擬裝置在這裡仍然可用。',
   },
   field: {
@@ -85,8 +87,10 @@ export const zhHant = {
     artUnknown: '電量未讀取',
     artLevel: '電量 {{level}}%',
     bluetooth: '藍牙',
+    usb: 'USB',
     simulated: '模擬',
     simulatedNote: '這是模擬裝置，不會傳送任何訊號。',
+    unknownModel: '未知型號',
     chooseModel: '從名稱「{{name}}」看不出這是哪個型號。請選擇型號以啟用它的設定：',
     refresh: '重新整理',
     readDiagnosis: '讀取診斷',
@@ -97,13 +101,21 @@ export const zhHant = {
     serialNone: '無',
     unverified: '未經驗證的讀數',
     unverifiedNote: '* 依 iqos CLI 的方式解碼。上游專案尚未確認這些數字測量的是什麼。',
-    logNote: '要回報問題？工作階段記錄列出每個控制項傳送的內容和傳回的每一個訊框。',
+    logNote: '要回報問題？工作階段記錄列出每個控制項傳送的內容和傳回的每一個訊框。分享前請檢查：USB 訊框可能包含裝置識別碼。',
     copyLog: '複製工作階段記錄',
     copied: '已複製',
     copyFailed: '複製失敗',
     saveAs: '將此裝置儲存為',
     save: '儲存',
     labelPlaceholder: '標籤',
+    components: {
+      title: '加熱桿與充電盒',
+      case: '充電盒',
+      holder: '加熱桿',
+      caseChip: '充電盒：{{model}}',
+      holderChip: '加熱桿：{{model}}',
+      mixed: '加熱桿與充電盒型號不同：設定以加熱桿為準。',
+    },
     rows: {
       productNumber: '產品編號',
       stickFirmware: '主機韌體',
@@ -200,6 +212,7 @@ export const zhHant = {
     missing: {
       unknownModel: '確定型號後才會顯示設定。',
       notOn: '{{model}} 不支援：{{features}}。',
+      notOnHolder: '{{holder}} 加熱桿不支援：{{features}}。',
       separator: '、',
       brightness: '亮度',
       vibration: '震動',
@@ -267,6 +280,7 @@ export const zhHant = {
   },
   error: {
     transport: '傳輸錯誤：{{detail}}',
+    timeout: '裝置未及時回應',
     encode: '通訊協定編碼錯誤：{{detail}}',
     decode: '通訊協定解碼錯誤：{{detail}}',
     unsupported: '不支援的操作：{{detail}}',
@@ -276,13 +290,17 @@ export const zhHant = {
     notConnectedDemo: '未連接。請連接裝置，或試用模擬裝置。',
     alreadyConnected: '已經連接。請先中斷連線。',
     connecting: '正在嘗試連線。',
-    insecure: '藍牙需要安全頁面。請透過 HTTPS 或 localhost 開啟 Sphere。',
+    insecure: '藍牙需要安全頁面。請透過 HTTPS 或 localhost 開啟 IGOOSE。',
+    insecureUsb: 'USB 只能在安全頁面上使用。請透過 HTTPS 或 localhost 開啟此頁面。',
+    noWebHid:
+      '此瀏覽器沒有 WebHID。請在電腦上使用 Chrome、Edge 或 Opera。',
+    usbNotSaved: 'USB 裝置不會儲存。請使用 connect usb 從瀏覽器選擇器連接。',
     noBluetooth:
       '此瀏覽器沒有 Web Bluetooth。請在電腦或 Android 上使用 Chrome、Edge 或 Opera，或在 iPhone 或 iPad 上使用 Bluefy。',
     noneSelected: '沒有選擇裝置。',
     blocked: '瀏覽器阻擋了請求。請從按鈕開始連接。',
     couldNotConnect: '無法連接（{{detail}}）。請喚醒裝置並靠近它；如果 IQOS 應用程式正連接著裝置，請關閉它。',
-    simulatorMissing: '模擬裝置只包含在 debug 組建中。',
+    simulatorMissing: '模擬裝置無法使用。',
     languageUnavailable: '無法載入 {{name}}。頁面維持不變。',
     simulatedNotSaved: '模擬裝置無法儲存。',
     identifiesAs: '此裝置自稱為 {{model}}。',
@@ -294,6 +312,8 @@ export const zhHant = {
       empty: '標籤不能為空',
       tooLong: '標籤最多 {{max}} 個字元',
       characters: '標籤只能使用字母、數字、「.」、「_」或「-」',
+      leadingDash: '標籤不能以「-」開頭',
+      usb: 'usb 是 USB 連線的保留字，不能用作標籤',
       reserved: '{{label}} 是型號名稱，不能用作標籤',
     },
   },

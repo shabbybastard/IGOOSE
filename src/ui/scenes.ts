@@ -1,23 +1,35 @@
 /**
- * The pictures Sphere shows, each a pure function of dot position and time.
+ * The pictures IGOOSE shows, each a pure function of cell position and time.
  *
- * They are Sphere's own drawings: schematic, a few dozen dots across, and
- * made to explain a setting rather than to portray a product. The device
- * picture has one variant per supported model, told apart by the things a
- * person would notice: one body or two, a wrap, a screen on the holder.
+ * The device pictures are pixel-art sprites after the official IQOS product
+ * renders (see deviceSprites.ts); the guide pictures are schematic pixel
+ * drawings that explain a setting. Both are painted as square pixels by
+ * ui/dots.ts. The mascot is IGOOSE's own goose.
  */
-import type { DeviceModel } from '../protocol/model';
+import { type DeviceComponents, type DeviceModel, componentsFor } from '../protocol/model';
+import { DEVICE_SPRITES, SPRITE_COLUMNS, SPRITE_ROWS } from './deviceSprites';
 import type { Scene } from './dots';
 
 type Box = readonly [left: number, top: number, right: number, bottom: number];
 
 const TAU = Math.PI * 2;
 
+/** Brightness of every sprite character. A space is always empty. */
+const LEVELS: Readonly<Record<string, number>> = {
+  '.': 0.38,
+  ':': 0.45,
+  '-': 0.55,
+  '=': 0.66,
+  '+': 0.8,
+  '*': 0.9,
+  '#': 1,
+};
+
 function inBox(x: number, y: number, [left, top, right, bottom]: Box): boolean {
   return x >= left && x <= right && y >= top && y <= bottom;
 }
 
-/** Inside `box` with its corners cut back by `cut` dots. */
+/** Inside `box` with its corners cut back by `cut` cells. */
 function inRounded(x: number, y: number, box: Box, cut = 1): boolean {
   if (!inBox(x, y, box)) return false;
   const [left, top, right, bottom] = box;
@@ -28,7 +40,7 @@ function shrink([left, top, right, bottom]: Box, by = 1): Box {
   return [left + by, top + by, right - by, bottom - by];
 }
 
-/** On the one-dot rim of a rounded box. */
+/** On the one-cell rim of a rounded box. */
 function onRim(x: number, y: number, box: Box, cut = 1): boolean {
   return inRounded(x, y, box, cut) && !inRounded(x, y, shrink(box), cut);
 }
@@ -47,43 +59,125 @@ function clamp(value: number): number {
   return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
-/** Alternates between two dot offsets, for something that is buzzing. */
+/** Alternates between two cell offsets, for something that is buzzing. */
 function jitter(time: number): number {
   return Math.floor(time * 11) % 2;
 }
 
-// ── The emblem ──────────────────────────────────────────────────────────────
+// ── The mascot ──────────────────────────────────────────────────────────────
 
-export const GLOBE_SIZE = 40;
-const LIGHT = [-0.5, -0.56, 0.66] as const;
+export const GOOSE_COLUMNS = 24;
+export const GOOSE_ROWS = 20;
+/** The mascot canvas leaves room on the right for the easter egg's smoke. */
+export const GOOSE_STAGE_COLUMNS = 36;
 
-/** A globe with a graticule, turning under a fixed light. */
-export function globeScene(size = GLOBE_SIZE): Scene {
+/** IGOOSE's goose, 24 by 20 cells, bobbing and blinking on its own. */
+export const GOOSE_SPRITE: readonly string[] = [
+  '                        ',
+  '                  #     ',
+  '                ## ##   ',
+  '                #*.*#**=',
+  '                #***#== ',
+  '                #**#    ',
+  '                #**#    ',
+  '                #**#    ',
+  '                #**#    ',
+  '        ######  #**#    ',
+  '  ## ###******##***#    ',
+  '   ##*************#     ',
+  '  #**========*****#     ',
+  '   #--------******#     ',
+  '    ##======****##      ',
+  '      ##########        ',
+  '         ##  ##         ',
+  '         #=  #=         ',
+  '                        ',
+  '                        ',
+];
+
+export const GOOSE_EGG_SECONDS = 5.0;
+const STICK_ORIGIN_TOP = 10;
+const STICK_HOLD_TOP = 4;
+const STICK_RAISE_AT = 0.9;
+const STICK_RETURN_AT = 2.4;
+const STICK_BACK_AT = 3.6;
+const SMOKE_START_AT = 2.7;
+
+function goosePixel(column: number, row: number, bob: number, blink: boolean): number {
+  const y = row - bob;
+  if (y < 0 || y >= GOOSE_SPRITE.length) return 0;
+  const ch = GOOSE_SPRITE[y]?.[column] ?? ' ';
+  if (ch === ' ') return 0;
+  if (blink && y === 3 && column === 18) return 0;
+  return LEVELS[ch] ?? 0;
+}
+
+export function gooseScene(): Scene {
   return (column, row, time) => {
-    const x = ((column + 0.5) / size) * 2 - 1;
-    const y = ((row + 0.5) / size) * 2 - 1;
-    const inside = 1 - x * x - y * y;
-    if (inside <= 0) return 0;
-    const z = Math.sqrt(inside);
-    const lit = Math.max(0, x * LIGHT[0] + y * LIGHT[1] + z * LIGHT[2]);
-    const level = 0.1 + lit * 0.9;
+    const bob = Math.floor(loop(time, 1.8) * 2) === 0 ? 0 : 1;
+    // The eye closes for a moment now and then.
+    return goosePixel(column, row, bob, loop(time, 3.4) > 0.93);
+  };
+}
 
-    const longitude = Math.atan2(x, z) + time * 0.35;
-    const latitude = Math.asin(y);
-    const meridian = (longitude / TAU) * 12;
-    const parallel = (latitude / Math.PI) * 7;
-    const nearMeridian = Math.abs(meridian - Math.round(meridian)) < 0.11 / Math.max(0.3, Math.cos(latitude));
-    const nearParallel = Math.abs(parallel - Math.round(parallel)) < 0.13;
-    // The graticule is cut out of the lit side and drawn onto the dark side.
-    if (nearMeridian || nearParallel) return level > 0.45 ? level * 0.15 : level + 0.4;
-    return level;
+/** The IQOS stick the goose pulls out, raises to its beak and puts back. */
+function gooseStick(column: number, row: number, elapsed: number): number {
+  if (column !== 22 && column !== 23) return 0;
+  if (elapsed >= STICK_BACK_AT) return 0;
+  let top: number;
+  if (elapsed < STICK_RAISE_AT) {
+    const lift = elapsed / STICK_RAISE_AT;
+    top = Math.round(STICK_ORIGIN_TOP - lift * (STICK_ORIGIN_TOP - STICK_HOLD_TOP));
+  } else if (elapsed < STICK_RETURN_AT) {
+    top = STICK_HOLD_TOP;
+  } else {
+    const back = (elapsed - STICK_RETURN_AT) / (STICK_BACK_AT - STICK_RETURN_AT);
+    top = Math.round(STICK_HOLD_TOP + back * (STICK_ORIGIN_TOP - STICK_HOLD_TOP));
+  }
+  const relative = row - top;
+  if (relative < 0 || relative > 5) return 0;
+  const flicker = Math.floor(elapsed * 12) % 2 === 0 ? '#' : '*';
+  const pattern = [flicker + '*', '##', '**', '**', '==', '..'];
+  const ch = pattern[relative]?.[column === 22 ? 0 : 1] ?? ' ';
+  return LEVELS[ch] ?? 0;
+}
+
+/** Exhaled smoke drifting to the right of the goose while the stick lowers. */
+function gooseSmoke(column: number, row: number, elapsed: number): number {
+  const since = elapsed - SMOKE_START_AT;
+  if (since < 0 || elapsed >= GOOSE_EGG_SECONDS) return 0;
+  let level = 0;
+  for (let index = 0; index < 8; index++) {
+    const age = since - index * 0.12;
+    const life = 1.4;
+    if (age < 0 || age > life) continue;
+    const progress = age / life;
+    const x = 24 + progress * (8 + index * 0.25);
+    const y = Math.max(0, 2 - progress * 1.6 + Math.sin(progress * Math.PI) * (0.7 + index * 0.12));
+    const dx = column - Math.round(x);
+    const dy = row - Math.round(y);
+    if (dx * dx + dy * dy <= (progress < 0.7 ? 3 : 2)) {
+      level = Math.max(level, (1 - progress) * 0.8 + 0.2);
+    }
+  }
+  return level;
+}
+
+/**
+ * The goose's easter egg at `elapsed` seconds after its third click: it
+ * stops bobbing, pulls out an IQOS stick, takes a drag and exhales smoke.
+ */
+export function gooseEggScene(elapsed: number): Scene {
+  return (column, row) => {
+    const base = goosePixel(column, row, 0, false);
+    return Math.max(base, gooseStick(column, row, elapsed), gooseSmoke(column, row, elapsed));
   };
 }
 
 // ── The device ──────────────────────────────────────────────────────────────
 
-export const DEVICE_COLUMNS = 24;
-export const DEVICE_ROWS = 30;
+export const DEVICE_COLUMNS = SPRITE_COLUMNS;
+export const DEVICE_ROWS = SPRITE_ROWS;
 
 /** What distinguishes one model's picture from another's. */
 export interface DeviceForm {
@@ -96,7 +190,16 @@ export interface DeviceForm {
   readonly known: boolean;
 }
 
-export function deviceForm(model: DeviceModel): DeviceForm {
+export function deviceForm(model: DeviceModel, components?: DeviceComponents | null): DeviceForm {
+  const parts = components === undefined ? componentsFor(model) : components;
+  if (parts !== null) {
+    return {
+      allInOne: false,
+      wrap: parts.charger === 'iluma-prime' || parts.charger === 'iluma-i-prime',
+      screen: parts.holder === 'iluma-i',
+      known: true,
+    };
+  }
   return {
     allInOne: model === 'iluma-one' || model === 'iluma-i-one',
     wrap: model === 'iluma-prime' || model === 'iluma-i-prime',
@@ -106,82 +209,52 @@ export function deviceForm(model: DeviceModel): DeviceForm {
 }
 
 export interface DeviceView {
-  /** Battery level, 0 to 100, or `null` while it is not known. */
+  /** Battery level, 0 to 100, or `null` while unknown. Kept for callers; the
+   * picture itself no longer draws a battery gauge (the real hardware has none). */
   readonly level: number | null;
   /** Find My IQOS is vibrating the device. */
   readonly finding: boolean;
 }
 
-const LOW_LEVEL = 15;
-const CHARGER: Box = [2, 4, 13, 27];
-const HOLDER: Box = [17, 2, 20, 27];
-const BODY: Box = [8, 2, 15, 27];
+/** The screens and small button LEDs inside the 26 x 34 sprites. */
+const KIT_SCREEN: Box = [20, 8, 23, 13];
+const KIT_LED: readonly [number, number] = [22, 9];
+const ONE_SCREEN: Box = [11, 4, 14, 7];
+const ONE_LED: readonly [number, number] = [13, 7];
 
-/** The battery, drawn as a column of rows filling from the bottom of `well`. */
-function fill(x: number, y: number, time: number, well: Box, view: DeviceView): number {
-  if (!inBox(x, y, well)) return 0;
-  const [, top, , bottom] = well;
-  const rows = bottom - top + 1;
-  const fromBottom = bottom - y;
-  if (view.level === null) {
-    // Not read yet: one row climbs the well.
-    return fromBottom === Math.floor(loop(time, 1.6) * rows) ? 0.55 : 0;
-  }
-  const filled = Math.round((clamp(view.level / 100) * rows));
-  const shown = view.level > 0 ? Math.max(1, filled) : 0;
-  if (fromBottom >= shown) return 0;
-  if (view.level <= LOW_LEVEL) return 0.35 + 0.6 * swing(time, 0.9);
-  return 0.62 + 0.2 * swing(time, 2.6, -fromBottom / rows);
-}
-
-/** A screen counting down: its dots go out from the top, then it refills. */
+/** A screen counting down: its cells go out from the top, then it refills. */
 function countdown(y: number, time: number, top: number, rows: number): number {
   const gone = Math.floor(loop(time, 4.8) * (rows + 1));
   return y - top < gone ? 0.16 : 1;
 }
 
-/** The connected device, model by model, with its battery level inside it. */
-export function deviceScene(model: DeviceModel, view: DeviceView): Scene {
-  const form = deviceForm(model);
-  const strength = form.known ? 1 : 0.4;
+function spriteLevel(model: DeviceModel, column: number, row: number): number {
+  const ch = DEVICE_SPRITES[model][row]?.[column] ?? ' ';
+  return LEVELS[ch] ?? 0;
+}
 
-  if (form.allInOne) {
+/** The connected device, model by model, with its battery level inside it. */
+export function deviceScene(model: DeviceModel, view: DeviceView, components?: DeviceComponents | null): Scene {
+  const form = deviceForm(model, components);
+  if (!form.known) {
+    // An unrecognised device is a faint outline with a question mark.
     return (column, row, time) => {
       const x = column - (view.finding ? jitter(time) : 0);
-      const y = row;
-      if (onRim(x, y, BODY, 2)) return 0.9;
-      if (!inRounded(x, y, BODY, 2)) return 0;
-      // The cap closes over the stick; the lights sit just under it.
-      if (y === 7) return 0.9;
-      if (form.screen) {
-        if (inBox(x, y, [10, 9, 13, 12])) return countdown(y, time, 9, 4);
-      } else if (y === 10 && (x === 11 || x === 12)) {
-        return 0.5 + 0.5 * swing(time, 2.2);
-      }
-      return fill(x, y, time, [10, 15, 13, 24], view);
+      return x >= 0 && x < DEVICE_COLUMNS ? spriteLevel('unknown', x, row) : 0;
     };
   }
 
-  return (column, row, time) => {
-    const y = row;
-    const holderX = column - (view.finding ? jitter(time) : 0);
-    if (onRim(holderX, y, HOLDER)) return 0.9 * strength;
-    if (inRounded(holderX, y, HOLDER)) {
-      if (!form.known) return 0;
-      if (form.screen) return inBox(holderX, y, [18, 6, 19, 12]) ? countdown(y, time, 6, 7) : 0;
-      // One light, and the button under it.
-      if (y === 7) return 0.5 + 0.5 * swing(time, 2.2);
-      return y === 11 || y === 12 ? 0.45 : 0;
-    }
+  const screen = form.screen ? (form.allInOne ? ONE_SCREEN : KIT_SCREEN) : null;
+  const led = form.screen ? null : (form.allInOne ? ONE_LED : KIT_LED);
 
-    const x = column;
-    // The wrap runs round the charger and stands a dot proud of it.
-    if (form.wrap && y >= 12 && y <= 14 && x >= 1 && x <= 14) return 1;
-    if (onRim(x, y, CHARGER, 2)) return 0.9 * strength;
-    if (!form.known || !inRounded(x, y, CHARGER, 2)) return 0;
-    return form.wrap
-      ? fill(x, y, time, [4, 16, 11, 24], view)
-      : fill(x, y, time, [4, 7, 11, 24], view);
+  return (column, row, time) => {
+    const x = column - (view.finding ? jitter(time) : 0);
+    if (x < 0 || x >= DEVICE_COLUMNS) return 0;
+    if (screen !== null && inBox(x, row, screen)) {
+      return countdown(row, time, screen[1], screen[3] - screen[1] + 1);
+    }
+    if (led !== null && x === led[0] && row === led[1]) return 0.45 + 0.55 * swing(time, 2.2);
+    return spriteLevel(model, x, row);
   };
 }
 
@@ -222,7 +295,8 @@ export function vibrationScene(enabled: number, total: number, allInOne: boolean
     for (let wave = 1; wave <= waves; wave++) {
       const radius = 2 + wave * 2.4;
       if (Math.abs(distance - radius) < 0.6 && Math.abs(row - 5.5) <= radius * 0.72) {
-        return Math.max(0, Math.sin(time * 5 - wave * 1.1)) * (1 - wave * 0.2);
+        // Keep the rings visible, pulsing between dim and bright.
+        return (0.4 + 0.6 * Math.max(0, Math.sin(time * 5 - wave * 1.1))) * (1 - wave * 0.2);
       }
     }
     return 0;

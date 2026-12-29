@@ -4,24 +4,41 @@
  * Buttons and the console prompt both go through `run(line)`, so every action
  * has one implementation and leaves the same trace. Nothing here touches the
  * DOM, which keeps the whole thing testable against the simulator. The
- * simulator itself is handed in, so a build that leaves it out has none.
+ * simulator itself is handed in; production always passes one.
  */
 import { parseCommand, type ConnectTarget } from '../console/parse';
+import { detectHardware } from '../device/hardware';
 import { Iqos } from '../device/iqos';
 import { ENGLISH, type I18n, loadI18n } from '../i18n/i18n';
 import { LOCALE_NAMES, LOCALE_STORAGE_KEY, type Locale } from '../i18n/locales';
 import type { MessageRef } from '../i18n/message';
 import { SphereError, describeError } from '../protocol/errors';
-import { type DeviceModel, modelFromLocalName, modelLabel } from '../protocol/model';
+import { resolveKit } from '../protocol/dusn';
+import { IQOS_MANUFACTURER, type DeviceInfo } from '../protocol/gatt';
+import {
+  type DeviceComponents,
+  type DeviceModel,
+  componentsFor,
+  isMixedComponents,
+  modelFromLocalName,
+  modelLabel,
+} from '../protocol/model';
 import {
   type DeviceBook,
   type KeyValueStore,
+  type SavedDevice,
   findDevice,
   loadBook,
   saveBook,
   withLast,
 } from '../storage/devices';
-import type { BluetoothGateway, DeviceLink, LinkHooks, SimulatorGateway } from '../transport/link';
+import type {
+  BluetoothGateway,
+  DeviceLink,
+  HidGateway,
+  LinkHooks,
+  SimulatorGateway,
+} from '../transport/link';
 import type { WireEvent } from '../transport/session';
 import { toHex } from '../protocol/bytes';
 import { runCommand, refreshDevice } from './commands';
@@ -41,9 +58,11 @@ export interface AppDeps {
   readonly storage: KeyValueStore;
   /** `null` where Web Bluetooth does not exist. */
   readonly bluetooth: BluetoothGateway | null;
+  /** `null` where WebHID does not exist. */
+  readonly hid?: HidGateway | null;
   readonly version: string;
   readonly now?: () => number;
-  /** The simulated device. Debug builds pass one; production builds do not. */
+  /** The simulated device; every real build passes one, tests may omit it. */
   readonly simulator?: SimulatorGateway | null;
   /** The language to start in. English when left out. */
   readonly i18n?: I18n;
@@ -72,6 +91,21 @@ export interface Session {
 const MAX_CONSOLE_LINES = 500;
 const MAX_WIRE_LINES = 400;
 
+/** The stored copy of a device: components only when the kit is mixed. */
+export function savedDevice(device: ConnectedDevice): {
+  id: string;
+  name: string;
+  model: DeviceModel;
+  components?: DeviceComponents;
+} {
+  return {
+    id: device.id,
+    name: device.name,
+    model: device.model,
+    ...(isMixedComponents(device.components) && device.components !== null ? { components: device.components } : {}),
+  };
+}
+
 /** Lines that end the connection. They run at once instead of queueing. */
 const HANG_UP = /^\s*(disconnect|exit|quit)\s*$/i;
 /** Choosing a language asks nothing of the device, so it does not wait for it either. */
@@ -93,13 +127,18 @@ export class App {
 
   /** Counts the choices of language, so a slow one cannot overtake a later one. */
   private localeRequest = 0;
+  /** Resolves an in-flight open with a cancellation, freeing the command queue. */
+  private cancelConnect: (() => void) | null = null;
 
   constructor(private readonly deps: AppDeps) {
     this.version = deps.version;
     this.canSimulate = (deps.simulator ?? null) !== null;
     this.now = deps.now ?? Date.now;
     const support = deps.bluetooth?.support() ?? 'unsupported';
-    this.store = createStore(initialState(support, loadBook(deps.storage), deps.i18n ?? ENGLISH));
+    const hidSupport = deps.hid?.support() ?? 'unsupported';
+    this.store = createStore(
+      initialState(support, loadBook(deps.storage), deps.i18n ?? ENGLISH, hidSupport),
+    );
   }
 
   /**
@@ -111,10 +150,18 @@ export class App {
   run(line: string): Promise<void> {
     if (HANG_UP.test(line)) return this.hangUp(line);
     if (LANGUAGE.test(line)) return this.aside(line);
-    this.patch((state) => ({ ...state, busy: state.busy + 1 }));
+    try {
+      this.patch((state) => ({ ...state, busy: state.busy + 1 }));
+    } catch {
+      // The busy count was updated before subscribers ran; a broken listener
+      // must not stop the line from reaching the device.
+    }
     const task = this.queue.then(() => this.execute(line));
-    this.queue = task;
-    return task;
+    this.queue = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return this.queue;
   }
 
   /** Resolves once every line queued so far has finished. */
@@ -198,7 +245,12 @@ export class App {
   }
 
   patch(change: (state: AppState) => AppState): void {
-    this.store.update(change);
+    try {
+      this.store.update(change);
+    } catch {
+      // State is already applied before subscribers run; a broken listener
+      // must not stop a command or wedge the queue.
+    }
   }
 
   /**
@@ -211,6 +263,10 @@ export class App {
 
   async connect(target: ConnectTarget): Promise<void> {
     this.requireIdle();
+    if (target.kind === 'usb') {
+      await this.connectUsb();
+      return;
+    }
     const bluetooth = this.deps.bluetooth;
     const support = this.store.get().support;
     if (bluetooth === null || support !== 'ok') {
@@ -221,19 +277,71 @@ export class App {
     const known = this.resolveKnown(target, book);
     const label = target.kind === 'label' ? target.label.trim() : undefined;
 
-    this.patch((state) => ({ ...state, phase: 'connecting' }));
+    this.patch((state) => ({ ...state, phase: 'connecting', connectingTransport: 'ble' }));
     const generation = ++this.generation;
-    let link: DeviceLink;
+    let link: DeviceLink | null;
     try {
-      link = await bluetooth.open(
-        { ...(known ? { known } : {}), ...(target.kind === 'all' ? { acceptAll: true } : {}) },
-        this.hooks(generation),
+      link = await this.openWithCancel(() =>
+        bluetooth.open(
+          { ...(known ? { known } : {}), ...(target.kind === 'all' ? { acceptAll: true } : {}) },
+          this.hooks(generation),
+        ),
       );
     } catch (error) {
-      this.patch((state) => ({ ...state, phase: 'idle' }));
+      if (generation === this.generation) {
+        this.patch((state) => ({ ...state, phase: 'idle', connectingTransport: null }));
+      }
       throw connectError(error);
     }
-    await this.attach(link, generation, known?.model, label);
+    if (link === null) return;
+    await this.attach(link, generation, known?.model, label, known?.components);
+  }
+
+  /** Open a link, resolving `null` if the user cancels while it is pending. */
+  private async openWithCancel(open: () => Promise<DeviceLink>): Promise<DeviceLink | null> {
+    let cancel!: () => void;
+    const cancelled = new Promise<'cancelled'>((resolve) => {
+      cancel = () => resolve('cancelled');
+    });
+    this.cancelConnect = cancel;
+    const opening = open();
+    try {
+      const result = await Promise.race([opening, cancelled]);
+      if (result === 'cancelled') {
+        // The chooser/handshake may finish later; hang up that late link.
+        void opening.then(
+          (link) => link.disconnect(),
+          () => undefined,
+        );
+        return null;
+      }
+      return result;
+    } finally {
+      if (this.cancelConnect === cancel) this.cancelConnect = null;
+    }
+  }
+
+  private async connectUsb(): Promise<void> {
+    const hid = this.deps.hid ?? null;
+    const support = this.store.get().hidSupport;
+    if (hid === null || support !== 'ok') {
+      throw appError('transport', {
+        key: support === 'insecure' ? 'error.insecureUsb' : 'error.noWebHid',
+      });
+    }
+    this.patch((state) => ({ ...state, phase: 'connecting', connectingTransport: 'usb' }));
+    const generation = ++this.generation;
+    let link: DeviceLink | null;
+    try {
+      link = await this.openWithCancel(() => hid.open(this.hooks(generation)));
+    } catch (error) {
+      if (generation === this.generation) {
+        this.patch((state) => ({ ...state, phase: 'idle', connectingTransport: null }));
+      }
+      throw connectError(error);
+    }
+    if (link === null) return;
+    await this.attach(link, generation);
   }
 
   async demo(model: DeviceModel = 'iluma-i'): Promise<void> {
@@ -254,14 +362,25 @@ export class App {
     link.disconnect();
   }
 
-  /** Use `model` for a device whose name was not recognised. */
+  /** Use `model` for a device whose model is not known yet. */
   async setModel(model: DeviceModel): Promise<void> {
     const { link, device } = this.session();
-    if (device.detectedModel !== 'unknown') {
-      throw appError('usage', { key: 'error.identifiesAs', params: { model: modelLabel(device.detectedModel) } });
+    if (device.model !== 'unknown') {
+      throw appError('usage', { key: 'error.identifiesAs', params: { model: modelLabel(device.model) } });
     }
-    this.iqos = new Iqos(link.transport, model);
-    this.patch((state) => ({ ...state, ...NO_DEVICE_FIELDS, device: { ...device, model } }));
+    const components = componentsFor(model);
+    const info: DeviceInfo = {
+      ...device.info,
+      ...(device.info.modelNumber === undefined ? { modelNumber: modelLabel(model) } : {}),
+    };
+    const updated: ConnectedDevice = { ...device, model, components, info };
+    this.iqos = new Iqos(link.transport, model, components);
+    this.patch((state) => ({
+      ...state,
+      ...NO_DEVICE_FIELDS,
+      device: updated,
+    }));
+    if (updated.kind === 'ble') this.remember(updated);
     this.say({ key: 'result.treatingAs', params: { model: modelLabel(model) } });
     await refreshDevice(this);
   }
@@ -317,6 +436,15 @@ export class App {
     const leaving = !/disconnect/i.test(line);
     if (leaving) this.print('Goodbye!');
     if (this.link === null) {
+      if (this.store.get().phase === 'connecting') {
+        // Abandon the open chooser or handshake and free the command queue;
+        // any link that settles later is disconnected by openWithCancel.
+        this.cancelConnect?.();
+        this.cancelConnect = null;
+        this.generation++;
+        this.patch((state) => ({ ...state, phase: 'idle', connectingTransport: null }));
+        return;
+      }
       if (!leaving) this.say({ key: 'error.notConnected' }, 'error');
       return;
     }
@@ -328,29 +456,28 @@ export class App {
   }
 
   private async execute(line: string): Promise<void> {
-    this.print(`iqos> ${line}`, 'input');
     try {
-      if (this.store.get().finding) {
-        await this.stopFinding();
-        return;
+      this.print(`iqos> ${line}`, 'input');
+      const wasFinding = this.store.get().finding;
+      if (wasFinding) {
+        const { iqos } = this.session();
+        try {
+          await iqos.findStop();
+        } finally {
+          this.patch((state) => ({ ...state, finding: false }));
+        }
       }
       const command = parseCommand(line);
+      if (wasFinding && command === null) {
+        this.say({ key: 'result.stopped' });
+        return;
+      }
       if (command !== null) await runCommand(this, command);
     } catch (error) {
       this.fail(error);
     } finally {
-      this.patch((state) => ({ ...state, busy: state.busy - 1 }));
+      this.patch((state) => ({ ...state, busy: Math.max(0, state.busy - 1) }));
     }
-  }
-
-  private async stopFinding(): Promise<void> {
-    const { iqos } = this.session();
-    try {
-      await iqos.findStop();
-    } finally {
-      this.patch((state) => ({ ...state, finding: false }));
-    }
-    this.say({ key: 'result.stopped' });
   }
 
   private requireIdle(): void {
@@ -359,10 +486,7 @@ export class App {
     if (phase === 'connecting') throw appError('usage', { key: 'error.connecting' });
   }
 
-  private resolveKnown(
-    target: ConnectTarget,
-    book: DeviceBook,
-  ): { id: string; name: string; model: DeviceModel } | undefined {
+  private resolveKnown(target: ConnectTarget, book: DeviceBook): SavedDevice | undefined {
     if (target.kind === 'label') {
       const saved = findDevice(book, target.label);
       if (saved === null) {
@@ -389,39 +513,68 @@ export class App {
     generation: number,
     modelHint?: DeviceModel,
     label?: string,
+    componentsHint?: DeviceComponents,
   ): Promise<void> {
     if (generation !== this.generation) {
       link.disconnect();
       return;
     }
+    const detection = await detectHardware(link.transport).catch(() => null);
+    if (generation !== this.generation) {
+      link.disconnect();
+      return;
+    }
     const detectedModel = modelFromLocalName(link.name);
-    const model = detectedModel === 'unknown' ? (modelHint ?? 'unknown') : detectedModel;
+    const { model, components } = resolveKit(detection, detectedModel, modelHint, componentsHint);
+    const serial =
+      link.info.serialNumber ?? (link.kind === 'usb' && detection?.serial !== undefined ? detection.serial : undefined);
+    const info: DeviceInfo = {
+      ...link.info,
+      ...(serial === undefined ? {} : { serialNumber: serial }),
+      ...(link.info.manufacturerName === undefined && link.kind !== 'simulated'
+        ? { manufacturerName: IQOS_MANUFACTURER }
+        : {}),
+      ...(detection?.internalId !== undefined
+        ? { modelNumber: detection.internalId }
+        : link.info.modelNumber === undefined && model !== 'unknown'
+          ? { modelNumber: modelLabel(model) }
+          : {}),
+    };
     const device: ConnectedDevice = {
       kind: link.kind,
       id: link.id,
       name: link.name,
       model,
       detectedModel,
-      info: link.info,
+      components,
+      info,
       ...(label === undefined ? {} : { label }),
     };
 
     this.link = link;
-    this.iqos = new Iqos(link.transport, model);
-    this.patch((state) => ({ ...state, ...NO_DEVICE_FIELDS, phase: 'connected', device }));
+    this.iqos = new Iqos(link.transport, model, components);
+    this.patch((state) => ({
+      ...state,
+      ...NO_DEVICE_FIELDS,
+      phase: 'connected',
+      connectingTransport: null,
+      device,
+    }));
 
     if (link.kind === 'ble') this.remember(device);
+    const modelParam: string | MessageRef =
+      model === 'unknown' ? { key: 'device.unknownModel' } : modelLabel(model);
     this.say(
       link.kind === 'simulated'
-        ? { key: 'result.connectedSimulated', params: { model: modelLabel(model) } }
-        : { key: 'result.connected', params: { name: link.name, model: modelLabel(model) } },
+        ? { key: 'result.connectedSimulated', params: { model: modelParam } }
+        : { key: 'result.connected', params: { name: link.name, model: modelParam } },
     );
     if (model === 'unknown') this.say({ key: 'result.unknownModel', params: { name: link.name } }, 'note');
     await refreshDevice(this);
   }
 
   private remember(device: ConnectedDevice): void {
-    const saved = { id: device.id, name: device.name, model: device.model };
+    const saved = savedDevice(device);
     const { book } = this.store.get();
     const withMetadata =
       device.label !== undefined && findDevice(book, device.label) !== null
@@ -435,7 +588,13 @@ export class App {
     this.generation++;
     this.link = null;
     this.iqos = null;
-    this.patch((state) => ({ ...state, ...NO_DEVICE_FIELDS, phase: 'idle', device: null }));
+    this.patch((state) => ({
+      ...state,
+      ...NO_DEVICE_FIELDS,
+      phase: 'idle',
+      connectingTransport: null,
+      device: null,
+    }));
     this.say(
       reason === 'disconnected'
         ? { key: 'result.disconnected' }

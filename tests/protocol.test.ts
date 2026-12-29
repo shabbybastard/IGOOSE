@@ -8,27 +8,45 @@ import {
   LOAD_DEVICE_TIME,
   LOAD_HOLDER_FIRMWARE,
   LOAD_HOLDER_PRODUCT_NUMBER,
-  LOAD_LIFE_DATA,
   LOAD_PRODUCT_NUMBER,
   LOAD_STICK_FIRMWARE,
   LOAD_TELEMETRY,
   applyDiagnosisFrame,
   formatFirmware,
   parseBatteryLevel,
-  parseBatteryVoltage,
   parseFirmware,
   parseProductNumber,
 } from '../src/protocol/identity';
 import {
+  deviceTypeFromDusn,
+  hardwareFromTypes,
+  internalIdFor,
+  parseDusn,
+  readSerialPayload,
+  resolveKit,
+} from '../src/protocol/dusn';
+import {
   KNOWN_MODELS,
   type Capability,
   type DeviceModel,
+  componentsFor,
   hasHolder,
+  isMixedComponents,
+  kitModelFor,
   modelFromLocalName,
   modelLabel,
   parseModelSelector,
   supports,
+  supportsComponents,
+  supportsDevice,
 } from '../src/protocol/model';
+import {
+  estimateChargerVoltage,
+  isPlausibleVoltage,
+  parseCellVoltage,
+  parseMillivolts,
+  parseVoltageFactor,
+} from '../src/protocol/registers';
 import { frameError } from '../src/protocol/scp';
 import {
   LOAD_AUTOSTART,
@@ -53,7 +71,9 @@ import {
 } from '../src/protocol/settings';
 import {
   LOAD_CHARGE_VIBRATION,
+  LOAD_CHARGE_VIBRATION_ILUMA,
   LOAD_VIBRATION,
+  loadChargeVibration,
   START_VIBRATE,
   STOP_VIBRATE,
   parseChargeVibration,
@@ -118,6 +138,152 @@ describe('device model', () => {
   it('labels every model', () => {
     for (const model of KNOWN_MODELS) expect(modelLabel(model)).toMatch(/^ILUMA/);
     expect(modelLabel('unknown')).toBe('unknown model');
+  });
+
+  it('maps two-piece models to their standard holder and case', () => {
+    expect(componentsFor('iluma')).toEqual({ holder: 'iluma', charger: 'iluma' });
+    expect(componentsFor('iluma-prime')).toEqual({ holder: 'iluma', charger: 'iluma-prime' });
+    expect(componentsFor('iluma-i')).toEqual({ holder: 'iluma-i', charger: 'iluma-i' });
+    expect(componentsFor('iluma-i-prime')).toEqual({ holder: 'iluma-i', charger: 'iluma-i-prime' });
+    for (const model of ['iluma-one', 'iluma-i-one', 'unknown'] as const) {
+      expect(componentsFor(model)).toBeNull();
+    }
+    for (const model of ['iluma', 'iluma-prime', 'iluma-i', 'iluma-i-prime'] as const) {
+      expect(kitModelFor(componentsFor(model)!)).toBe(model);
+      expect(isMixedComponents(componentsFor(model))).toBe(false);
+    }
+  });
+
+  it('recognises a mixed holder and case in either direction', () => {
+    const olderHolder = { holder: 'iluma', charger: 'iluma-i' } as const;
+    const olderCase = { holder: 'iluma-i', charger: 'iluma' } as const;
+    for (const mixed of [olderHolder, olderCase]) {
+      expect(kitModelFor(mixed)).toBeNull();
+      expect(isMixedComponents(mixed)).toBe(true);
+    }
+    expect(isMixedComponents(null)).toBe(false);
+  });
+
+  it('gates the i-only settings on the holder, not the case finish', () => {
+    const holderI = { holder: 'iluma-i', charger: 'iluma' } as const;
+    const oldHolder = { holder: 'iluma', charger: 'iluma-i' } as const;
+    for (const capability of ['brightness', 'vibration', 'lock', 'smartgesture', 'charge-vibration'] as const) {
+      expect(supportsComponents(holderI, capability), capability).toBe(true);
+      expect(supportsComponents(oldHolder, capability), capability).toBe(true);
+    }
+    for (const capability of ['flexpuff', 'flexbattery', 'autostart'] as const) {
+      expect(supportsComponents(holderI, capability), capability).toBe(true);
+      expect(supportsComponents(oldHolder, capability), capability).toBe(false);
+    }
+    for (const model of ['iluma', 'iluma-prime', 'iluma-i', 'iluma-i-prime'] as const) {
+      for (const capability of [
+        'brightness',
+        'vibration',
+        'lock',
+        'smartgesture',
+        'charge-vibration',
+        'flexpuff',
+        'flexbattery',
+        'autostart',
+      ] as const) {
+        expect(supportsComponents(componentsFor(model)!, capability), `${model} ${capability}`).toBe(
+          supports(model, capability),
+        );
+        expect(supportsDevice(model, componentsFor(model), capability)).toBe(supports(model, capability));
+      }
+    }
+    expect(supportsDevice('iluma-i-one', null, 'autostart')).toBe(true);
+    expect(supportsDevice('iluma-i-one', null, 'flexpuff')).toBe(false);
+  });
+});
+
+const dusnPayload = (platform: number, product: number): Uint8Array =>
+  Uint8Array.from([platform & 0xff, platform >> 8, product & 0xff, product >> 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+describe('DUSN component detection', () => {
+  it('maps the official DUSN platform/product words to device types', () => {
+    const cases: [number, number, ReturnType<typeof deviceTypeFromDusn>][] = [
+      [0x33, 0x5a, 'P1V40C_CHARGER'],
+      [0x33, 0x57, 'P1V40V_CHARGER'],
+      [0x32, 0x55, 'P1V40V_HOLDER_CONTROL'],
+      [0x34, 0x5c, 'P1V40D_CONTROL'],
+      [0x33, 0x6a, 'P1V41M_CHARGER'],
+      [0x33, 0x69, 'P1V41P_CHARGER'],
+      [0x32, 0x66, 'P1V41P_HOLDER_CONTROL'],
+      [0x42, 0x7b, 'P1V41B_CHARGER'],
+      [0x41, 0x7a, 'P1V41B_HOLDER_CONTROL'],
+      [0x34, 0x68, 'P1V41J_CONTROL'],
+      [0x3a, 0x72, 'P1V41A_CONTROL'],
+      [0x44, 0x7e, 'P1V41AU3_CONTROL'],
+      [0x01, 0x02, 'UNKNOWN'],
+    ];
+    for (const [platform, product, expected] of cases) {
+      const dusn = parseDusn(dusnPayload(platform, product));
+      expect(dusn, `${platform}/${product}`).not.toBeNull();
+      expect(deviceTypeFromDusn(dusn!), `${platform}/${product}`).toBe(expected);
+    }
+    expect(internalIdFor('P1V41M_CHARGER')).toBe('P1V41M');
+    expect(internalIdFor('P1V41P_HOLDER_CONTROL')).toBe('P1V41P');
+    expect(internalIdFor('P1V41J_CONTROL')).toBe('P1V41J');
+    expect(internalIdFor('UNKNOWN')).toBeUndefined();
+    const beta = hardwareFromTypes('P1V41B_CHARGER', undefined);
+    expect(beta).toMatchObject({ charger: 'iluma-i', internalId: 'P1V41B' });
+    const holderOnly = hardwareFromTypes('UNKNOWN', 'P1V41M_HOLDER_CONTROL');
+    expect(holderOnly).toMatchObject({ holder: 'iluma-i', internalId: 'P1V41M' });
+  });
+
+  it('formats the DUSN serial and keeps ASCII serials readable', () => {
+    const padded = new Uint8Array(14);
+    padded.set(new TextEncoder().encode('ABC123'), 0);
+    expect(readSerialPayload(padded)).toEqual({ serial: 'ABC123' });
+    const wide = parseDusn(Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x80, 0, 0]));
+    expect(wide?.device).toBe(0x80000000);
+    const parsed = readSerialPayload(dusnPayload(0x33, 0x5a));
+    expect(parsed.type).toBe('P1V40C_CHARGER');
+    expect(parsed.serial).toMatch(/^0x0033005A/i);
+    const ascii = new TextEncoder().encode('ABC12345678901');
+    expect(readSerialPayload(ascii)).toEqual({ serial: 'ABC12345678901' });
+    expect(parseDusn(Uint8Array.from([1, 2, 3]))).toBeNull();
+  });
+
+  it('resolves standard and mixed kits automatically', () => {
+    const standardDetection = hardwareFromTypes('P1V40C_CHARGER', 'P1V40V_HOLDER_CONTROL', '0x…');
+    expect(standardDetection?.internalId).toBe('P1V40C');
+    const standard = resolveKit(standardDetection, 'unknown');
+    expect(standard.model).toBe('iluma');
+    expect(standard.components).toEqual({ holder: 'iluma', charger: 'iluma' });
+    expect(isMixedComponents(standard.components)).toBe(false);
+
+    const oldHolderInICase = resolveKit(
+      hardwareFromTypes('P1V41M_CHARGER', 'P1V40V_HOLDER_CONTROL'),
+      'iluma-i',
+    );
+    expect(oldHolderInICase.components).toEqual({ holder: 'iluma', charger: 'iluma-i' });
+    expect(isMixedComponents(oldHolderInICase.components)).toBe(true);
+
+    const iHolderInOldCase = resolveKit(
+      hardwareFromTypes('P1V40C_CHARGER', 'P1V41P_HOLDER_CONTROL'),
+      'unknown',
+    );
+    expect(iHolderInOldCase.components).toEqual({ holder: 'iluma-i', charger: 'iluma' });
+    expect(iHolderInOldCase.model).toBe('iluma');
+
+    const onePiece = resolveKit(hardwareFromTypes('P1V41J_CONTROL', undefined), 'unknown');
+    expect(onePiece).toEqual({ model: 'iluma-i-one', components: null });
+
+    const onlyCharger = resolveKit(hardwareFromTypes('P1V41P_CHARGER', undefined), 'unknown');
+    expect(onlyCharger.components).toEqual({ holder: 'iluma-i', charger: 'iluma-i-prime' });
+    expect(onlyCharger.model).toBe('iluma-i-prime');
+  });
+
+  it('keeps register voltage helpers within a plausible Li-ion range', () => {
+    expect(parseVoltageFactor(fromHex('0B 02 00 00'))).toBe(523);
+    expect(estimateChargerVoltage(488, 523)).toBeCloseTo(3.902, 3);
+    expect(parseMillivolts(fromHex('69 0E'))).toBeCloseTo(3.689, 3);
+    expect(parseCellVoltage(fromHex('F0 07'))).toBeCloseTo(4.064, 3);
+    expect(isPlausibleVoltage(3.87)).toBe(true);
+    expect(isPlausibleVoltage(0.364)).toBe(false);
+    expect(isPlausibleVoltage(35.424)).toBe(false);
   });
 });
 
@@ -243,6 +409,9 @@ describe('vibration', () => {
   it('keeps commands stable', () => {
     expect(toHex(LOAD_VIBRATION)).toBe('00 C9 00 23 E9');
     expect(toHex(LOAD_CHARGE_VIBRATION)).toBe('00 C9 07 04 04 00 00 00 08');
+    expect(toHex(LOAD_CHARGE_VIBRATION_ILUMA)).toBe('00 C9 07 04 02 00 00 00 7C');
+    expect(toHex(loadChargeVibration('iluma'))).toBe('00 C9 07 04 02 00 00 00 7C');
+    expect(toHex(loadChargeVibration('iluma-i'))).toBe('00 C9 07 04 04 00 00 00 08');
     expect(toHex(START_VIBRATE)).toBe('00 C0 45 22 01 1E 00 00 C3');
     expect(toHex(STOP_VIBRATE)).toBe('00 C0 45 22 00 1E 00 00 D5');
   });
@@ -284,8 +453,20 @@ describe('vibration', () => {
     expect(parseChargeVibration(on)).toBe(true);
     expect(parseChargeVibration(off)).toBe(false);
     expect(() => parseChargeVibration(fromHex('00 08 8B 04'))).toThrow(/short/);
-    const other = fromHex('00 08 8B 04 05 00 00 00 00 00 00 00 00 00 00 00 00 00 B3');
-    expect(() => parseChargeVibration(other)).toThrow(/unknown/);
+    // Captured from an original ILUMA holder: sub-id 2 echoes, marker at byte 9.
+    const originalOff = fromHex('00 08 8B 04 02 00 00 00 00 09 01 01 01 00 00 00 00 00 5B');
+    expect(parseChargeVibration(originalOff)).toBe(false);
+    const originalOn = Uint8Array.from(originalOff);
+    originalOn[9] = 0x00;
+    expect(parseChargeVibration(originalOn)).toBe(true);
+    const other = fromHex('00 08 8B 04 05 00 00 00 00 05 00 00 00 00 00 00 00 00 B3');
+    expect(parseChargeVibration(other)).toBe(false);
+    const fallbackOn = Uint8Array.from(other);
+    fallbackOn[8] = 0x01;
+    expect(parseChargeVibration(fallbackOn)).toBe(true);
+    expect(() => parseChargeVibration(fromHex('00 08 84 04 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00'))).toThrow(
+      /header mismatch/,
+    );
   });
 
   it('builds a single frame for one-piece models', () => {
@@ -413,8 +594,7 @@ describe('diagnosis', () => {
   it('keeps commands stable', () => {
     expect(toHex(LOAD_TELEMETRY)).toBe('00 C9 10 02 01 01 75 D6');
     expect(toHex(LOAD_DEVICE_TIME)).toBe('00 C0 10 02 00 04 38 EF');
-    expect(toHex(LOAD_LIFE_DATA)).toBe('00 C0 00 21 E7');
-    expect(DIAGNOSIS_COMMANDS).toHaveLength(4);
+    expect(DIAGNOSIS_COMMANDS).toHaveLength(3);
   });
 
   it('decodes a captured telemetry frame', () => {
@@ -436,23 +616,22 @@ describe('diagnosis', () => {
     expect(diagnosis.daysUsed).toBeUndefined();
   });
 
-  it('decodes battery voltage from the life-data frame', () => {
+  it('does not read battery voltage from register 0x84 anymore', () => {
     const frame = fromHex('00 C0 88 21 00 A8 10 00 00 00 00 00 00 00 00 00 00 00 00');
-    expect(applyDiagnosisFrame(EMPTY_DIAGNOSIS, frame).batteryVoltage).toBeCloseTo(4.264, 5);
-    expect(parseBatteryVoltage(fromHex('00 08 84 21 00 E8 0F 00 00'))).toBeCloseTo(4.072, 5);
+    expect(applyDiagnosisFrame(EMPTY_DIAGNOSIS, frame).batteryVoltage).toBeUndefined();
   });
 
   it('accumulates across frames without mutating its input', () => {
     const telemetry = fromHex(
       '00 08 90 22 01 01 00 00 00 00 F1 07 00 8E 01 00 00 00 28 07 00 20 02 00 00 00 AD 03 00 17 03 00 00 00 41 00 00 18 CB B8',
     );
-    const voltage = fromHex('00 C0 88 21 00 E8 0F 00 00 00 00 00 00 00 00 00 00 00 00');
+    const clock = fromHex('00 C0 90 0A 00 04 DA 07 01 01 2E E0 E3 1C FB C9');
     const first = applyDiagnosisFrame(EMPTY_DIAGNOSIS, telemetry);
-    const second = applyDiagnosisFrame(first, voltage);
+    const second = applyDiagnosisFrame(first, clock);
     expect(EMPTY_DIAGNOSIS).toEqual({ telemetryRecords: [] });
     expect(first.batteryVoltage).toBeUndefined();
     expect(second.puffCount).toBe(0x07f1);
-    expect(second.batteryVoltage).toBeCloseTo(4.072, 5);
+    expect(second.deviceTimeRaw).toHaveLength(8);
   });
 
   it('ignores unrelated frames', () => {
@@ -471,8 +650,6 @@ describe('diagnosis', () => {
     expect(() =>
       applyDiagnosisFrame(EMPTY_DIAGNOSIS, fromHex('00 08 90 05 01 01 00 00 00 00 00')),
     ).toThrow(/partial/);
-    expect(() => parseBatteryVoltage(fromHex('00 C0 88 21 00 A8'))).toThrow(/battery voltage/);
-    expect(() => parseBatteryVoltage(fromHex('00 C0 86 23 64 00 00 00 D5'))).toThrow();
   });
 });
 
@@ -498,6 +675,8 @@ describe('device information text', () => {
     expect(cleanDeviceText('a\nb\tc\u0000')).toBe('abc');
     expect(cleanDeviceText('safe\u202eevil\u200b')).toBe('safeevil');
     expect(cleanDeviceText('x'.repeat(100))).toHaveLength(64);
+    expect(cleanDeviceText('a\u2028b\u2029c')).toBe('abc');
+    expect(cleanDeviceText('x'.repeat(63) + '😀')).toBe('x'.repeat(63));
     expect(cleanDeviceText('IQOS ILUMA i')).toBe('IQOS ILUMA i');
   });
 });

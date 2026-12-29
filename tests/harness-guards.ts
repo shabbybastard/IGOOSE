@@ -6,7 +6,7 @@
 
 /** Build output, local state and secrets: files that must never be committed. */
 const FORBIDDEN_TRACKED: readonly RegExp[] = [
-  /^(dist|dist-debug|coverage|node_modules|\.wrangler)\//,
+  /^(dist|coverage|node_modules)\//,
   /^e2e\/\.(results|shots)\//,
   // Local snapshots of the tree taken before a redesign.
   /^_before-[^/]*\//,

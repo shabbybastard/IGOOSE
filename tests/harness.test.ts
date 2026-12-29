@@ -29,7 +29,15 @@ function ignored(path: string): boolean {
 const INDEX = 'docs/INDEX.md';
 const ENTRY_LINE_BUDGET = 80;
 
-const HARNESS_FILES = ['AGENTS.md', 'CLAUDE.md', 'Backlog.md', INDEX, 'docs/agent-harness.md', '.github/workflows/ci.yml'];
+const HARNESS_FILES = [
+  'AGENTS.md',
+  'CLAUDE.md',
+  'Backlog.md',
+  INDEX,
+  'docs/agent-harness.md',
+  '.github/workflows/ci.yml',
+  '.github/workflows/pages.yml',
+];
 
 /** Every Markdown file under docs/, as a path from the repository root. */
 function docsFiles(): string[] {
@@ -55,7 +63,6 @@ describe('the checks themselves', () => {
     const tracked = [
       'src/main.ts',
       'dist/index.html',
-      'dist-debug/index.html',
       'coverage/lcov.info',
       'e2e/.results/trace.zip',
       'e2e/release.spec.ts',
@@ -68,7 +75,6 @@ describe('the checks themselves', () => {
     ];
     expect(forbiddenTrackedPaths(tracked)).toEqual([
       'dist/index.html',
-      'dist-debug/index.html',
       'coverage/lcov.info',
       'e2e/.results/trace.zip',
       '_before-gui-redesign/src/main.ts',
@@ -131,14 +137,14 @@ describe('the checks themselves', () => {
   });
 
   it('find the pnpm commands a document shows, in code only', () => {
-    const markdown = ['Run `pnpm check`, then `pnpm exec playwright install`.', 'Node.js and pnpm for the build.', '```bash', 'pnpm build:debug', '```'];
-    expect(pnpmCommands(markdown.join('\n')).sort()).toEqual(['build:debug', 'check', 'exec']);
+    const markdown = ['Run `pnpm check`, then `pnpm exec playwright install`.', 'Node.js and pnpm for the build.', '```bash', 'pnpm build', '```'];
+    expect(pnpmCommands(markdown.join('\n')).sort()).toEqual(['build', 'check', 'exec']);
   });
 
   it('find the paths a document names under the committed directories', () => {
     const markdown =
-      'The policy is in `public/_headers` and `src/ui/`, the fonts come from `tools/fonts/build.py`; `dist/` is built, `app.run(line)` is code.';
-    expect(namedPaths(markdown)).toEqual(['public/_headers', 'src/ui/', 'tools/fonts/build.py']);
+      'The workflow is in `.github/workflows/pages.yml` and `src/ui/`, the fonts come from `tools/fonts/build.py`; `dist/` is built, `app.run(line)` is code.';
+    expect(namedPaths(markdown)).toEqual(['.github/workflows/pages.yml', 'src/ui/', 'tools/fonts/build.py']);
   });
 });
 

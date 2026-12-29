@@ -3,18 +3,25 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/app/app';
-import { KNOWN_MODELS } from '../src/protocol/model';
+import { type I18n, loadI18n } from '../src/i18n/i18n';
+import { type DeviceComponents, KNOWN_MODELS } from '../src/protocol/model';
 import { STORAGE_KEY } from '../src/storage/devices';
-import type { BluetoothGateway, BluetoothSupport } from '../src/transport/link';
+import type { BluetoothGateway, BluetoothSupport, HidGateway, LinkSupport } from '../src/transport/link';
 import { SimulatedDevice, createSimulator, openSimulatedLink } from '../src/transport/simulator';
+import { DEVICE_SPRITES, SPRITE_COLUMNS, SPRITE_ROWS } from '../src/ui/deviceSprites';
 import { type Scene, createDotScreen, createStage, sample } from '../src/ui/dots';
+import { createPaneUi, switchRow } from '../src/ui/pane-parts';
 import { formatTime, sessionLog, wireText } from '../src/ui/log';
 import {
   DEVICE_COLUMNS,
   DEVICE_ROWS,
-  GLOBE_SIZE,
+  GOOSE_COLUMNS,
+  GOOSE_ROWS,
+  GOOSE_SPRITE,
   GUIDE_COLUMNS,
   GUIDE_ROWS,
+  GOOSE_EGG_SECONDS,
+  GOOSE_STAGE_COLUMNS,
   autoStartScene,
   batteryScene,
   brightnessScene,
@@ -22,8 +29,9 @@ import {
   deviceScene,
   findScene,
   flexPuffScene,
+  gooseEggScene,
   gestureScene,
-  globeScene,
+  gooseScene,
   lockScene,
   vibrationScene,
 } from '../src/ui/scenes';
@@ -46,31 +54,77 @@ interface Page {
   printed: () => string[];
 }
 
-function fakeGateway(support: BluetoothSupport): BluetoothGateway {
+function fakeGateway(
+  support: BluetoothSupport,
+  hold?: Promise<void>,
+  components?: DeviceComponents,
+): BluetoothGateway {
   return {
     support: () => support,
-    open: async (_request, hooks) => ({
-      ...openSimulatedLink(new SimulatedDevice(), hooks, 200),
-      kind: 'ble',
-      id: 'ble-1',
-    }),
+    open: async (_request, hooks) => {
+      if (hold !== undefined) await hold;
+      return {
+        ...openSimulatedLink(new SimulatedDevice(components === undefined ? {} : { components }), hooks, 200),
+        kind: 'ble',
+        id: 'ble-1',
+      };
+    },
   };
 }
 
-/** `simulator: false` mounts the page the way a production build does. */
+function fakeHidGateway(
+  support: LinkSupport,
+  options: { serialNumber?: string; hold?: Promise<void> } = {},
+): HidGateway {
+  return {
+    support: () => support,
+    open: async (hooks) => {
+      if (options.hold !== undefined) await options.hold;
+      return {
+        ...openSimulatedLink(new SimulatedDevice(), hooks, 200),
+        kind: 'usb',
+        id: 'usb-1',
+        info: {
+          modelNumber: '42PT',
+          softwareRevision: 'v141.4.1.24',
+          ...(options.serialNumber === undefined ? {} : { serialNumber: options.serialNumber }),
+        },
+      };
+    },
+  };
+}
+
+/** `simulator: false` mounts the page without a simulator gateway. */
 function open(
-  options: { support?: BluetoothSupport | null; stored?: unknown; simulator?: boolean } = {},
+  options: {
+    support?: BluetoothSupport | null;
+    hidSupport?: LinkSupport | null;
+    hid?: HidGateway | null;
+    hold?: Promise<void>;
+    components?: DeviceComponents;
+    stored?: unknown;
+    simulator?: boolean;
+    i18n?: I18n;
+  } = {},
 ): Page {
   document.body.innerHTML = BODY;
   const storage = new Map<string, string>();
   if (options.stored !== undefined) storage.set(STORAGE_KEY, JSON.stringify(options.stored));
 
   const support = options.support === undefined ? 'ok' : options.support;
+  const hid =
+    options.hid !== undefined
+      ? options.hid
+      : options.hidSupport === undefined || options.hidSupport === null
+        ? null
+        : fakeHidGateway(options.hidSupport);
   const app = new App({
     storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => void storage.set(key, value) },
-    bluetooth: support === null ? null : fakeGateway(support),
+    bluetooth: support === null ? null : fakeGateway(support, options.hold, options.components),
+    hid,
     version: '1.2.3',
     simulator: options.simulator === false ? null : createSimulator({ latencyMs: 0 }),
+    ...(options.i18n === undefined ? {} : { i18n: options.i18n }),
   });
   mount(app);
 
@@ -96,7 +150,7 @@ function open(
 
 async function connectedPage(): Promise<Page> {
   const page = open();
-  page.button('Try a simulated device').click();
+  page.button('Simulator').click();
   await page.settle();
   return page;
 }
@@ -109,9 +163,7 @@ function fakeCanvas(): { frames: () => number; inks: () => string[] } {
     clearRect: () => {
       frames++;
     },
-    beginPath: () => undefined,
-    arc: () => undefined,
-    fill: () => undefined,
+    fillRect: () => undefined,
     set fillStyle(value: string) {
       inks.push(value);
     },
@@ -134,13 +186,13 @@ beforeEach(() => {
 
 describe('intro', () => {
   it('shows the intro, the version and an idle bar, and no console', () => {
-    const page = open();
+    const page = open({ hidSupport: 'ok' });
     expect(document.getElementById('intro')?.hidden).toBe(false);
     expect(document.getElementById('workspace')?.hidden).toBe(true);
     expect(page.text('version')).toBe('1.2.3');
     expect(page.text('title-device')).toBe('not connected');
     expect(page.text('title-state')).toBe('idle');
-    expect(document.querySelector('#sphere canvas')).not.toBeNull();
+    expect(document.querySelector('#mascot canvas')).not.toBeNull();
     expect(document.getElementById('support-notice')?.hidden).toBe(true);
     expect(document.querySelector('input')).toBeNull();
   });
@@ -148,11 +200,64 @@ describe('intro', () => {
   it('explains a browser without Web Bluetooth and keeps the simulator', async () => {
     const page = open({ support: null });
     expect(page.text('support-notice')).toMatch(/no Web Bluetooth/);
-    expect(document.getElementById('connect-button')?.hidden).toBe(true);
-    expect(document.getElementById('connect-all-row')?.hidden).toBe(true);
-    page.button('Try a simulated device').click();
+    const connectBt = document.getElementById('connect-button') as HTMLButtonElement;
+    const connectUsb = document.getElementById('connect-usb-button') as HTMLButtonElement;
+    const connectAll = document.getElementById('connect-all-button') as HTMLButtonElement;
+    expect(connectBt.hidden).toBe(false);
+    expect(connectBt.disabled).toBe(true);
+    expect(connectUsb.hidden).toBe(false);
+    expect(connectUsb.disabled).toBe(true);
+    expect(connectAll.disabled).toBe(true);
+    expect(document.getElementById('connect-all-row')?.hidden).toBe(false);
+    page.button('Simulator').click();
     await page.settle();
     expect(page.text('title-state')).toBe('ready');
+  });
+
+  it('keeps supported transport buttons active when the other transport is missing', () => {
+    const page = open({ support: 'ok' });
+    const connectBt = document.getElementById('connect-button') as HTMLButtonElement;
+    const connectUsb = document.getElementById('connect-usb-button') as HTMLButtonElement;
+    expect(connectBt.hidden).toBe(false);
+    expect(connectBt.disabled).toBe(false);
+    expect(connectUsb.hidden).toBe(false);
+    expect(connectUsb.disabled).toBe(true);
+    expect(page.text('support-notice')).toMatch(/This browser has no WebHID/);
+    expect(page.text('support-notice')).not.toMatch(/Web Bluetooth/);
+  });
+
+  it('keeps USB active when only Web Bluetooth is missing', () => {
+    const page = open({ support: null, hidSupport: 'ok' });
+    const connectBt = document.getElementById('connect-button') as HTMLButtonElement;
+    const connectUsb = document.getElementById('connect-usb-button') as HTMLButtonElement;
+    expect(connectBt.disabled).toBe(true);
+    expect(connectUsb.disabled).toBe(false);
+    expect(page.text('support-notice')).toMatch(/no Web Bluetooth/);
+    expect(page.text('support-notice')).not.toMatch(/WebHID/);
+  });
+
+  it('explains an insecure page for both transports', () => {
+    const page = open({ support: 'insecure', hidSupport: 'insecure', simulator: false });
+    expect(page.text('support-notice')).toMatch(/Bluetooth only works on a secure page/);
+    expect(page.text('support-notice')).toMatch(/USB needs a secure page/);
+    expect((document.getElementById('connect-button') as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById('connect-usb-button') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('disables saved connection buttons but keeps Forget active without Web Bluetooth', async () => {
+    const saved = { id: 'ble-1', name: 'IQOS ILUMA i', model: 'iluma-i' };
+    const page = open({ support: null, simulator: false, stored: { last: saved, devices: { minera: saved } } });
+    const list = document.getElementById('saved-devices');
+    const connect = list?.querySelector<HTMLButtonElement>('[data-key^="connect-"]');
+    const reconnect = list?.querySelector<HTMLButtonElement>('[data-key="reconnect"]');
+    const forget = list?.querySelector<HTMLButtonElement>('[data-key^="forget-"]');
+    expect(connect?.disabled).toBe(true);
+    expect(reconnect?.disabled).toBe(true);
+    expect(forget?.disabled).toBe(false);
+
+    page.button('Forget').click();
+    await page.settle();
+    expect(JSON.parse(page.storage.get(STORAGE_KEY) ?? '{}').devices).toEqual({});
   });
 
   it('explains an insecure page', () => {
@@ -160,11 +265,106 @@ describe('intro', () => {
     expect(page.text('support-notice')).toMatch(/HTTPS or from localhost/);
   });
 
-  it('has no way into the simulator when the build ships without one', () => {
+  it('starts the goose easter egg after three clicks and returns to rest', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const canvas = fakeCanvas();
+    open();
+    const mascot = document.getElementById('mascot') as HTMLElement;
+    expect(mascot.tagName).toBe('BUTTON');
+    expect(mascot.getAttribute('aria-label')).toBe('IGOOSE goose');
+    const before = canvas.frames();
+    mascot.click();
+    mascot.click();
+    expect(mascot.dataset['egg']).toBeUndefined();
+    mascot.click();
+    expect(mascot.dataset['egg']).toBe('puffing');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(canvas.frames()).toBeGreaterThan(before + 1);
+    await vi.advanceTimersByTimeAsync(GOOSE_EGG_SECONDS * 1000 + 200);
+    expect(mascot.dataset['egg']).toBeUndefined();
+    // Clicks far apart do not add up.
+    mascot.click();
+    mascot.click();
+    await vi.advanceTimersByTimeAsync(1600);
+    mascot.click();
+    expect(mascot.dataset['egg']).toBeUndefined();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('ends the goose easter egg even when motion is reduced', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    fakeCanvas();
+    open();
+    const mascot = document.getElementById('mascot') as HTMLElement;
+    mascot.click();
+    mascot.click();
+    mascot.click();
+    expect(mascot.dataset['egg']).toBe('puffing');
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(mascot.dataset['egg']).toBeUndefined();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('returns focus to the connect button after cancelling a connection attempt', async () => {
+    const hold = new Promise<void>(() => undefined);
+    const page = open({ hold });
+    const connect = page.button('Connect (BT)');
+    connect.focus();
+    connect.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page.app.store.get().phase).toBe('connecting');
+    await page.app.run('exit');
+    expect(page.app.store.get().phase).toBe('idle');
+    expect(document.activeElement).toBe(connect);
+  });
+
+  it('returns focus to the USB button after cancelling a USB connection attempt', async () => {
+    const hold = new Promise<void>(() => undefined);
+    const page = open({ hid: fakeHidGateway('ok', { hold }) });
+    const connect = page.button('Connect (USB)');
+    connect.focus();
+    connect.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page.app.store.get().phase).toBe('connecting');
+    await page.app.run('exit');
+    expect(page.app.store.get().phase).toBe('idle');
+    expect(document.activeElement).toBe(connect);
+  });
+
+  it('shows an unknown model in the page language in the art and connection toast', async () => {
+    const page = open({ i18n: await loadI18n('ru') });
+    const app = page.app;
+    const device = new SimulatedDevice({ name: 'IQOS3_AABBCC' });
+    vi.spyOn(app, 'demo').mockImplementation(async () => {
+      const attach = (app as unknown as { attach: (link: unknown, generation: number) => Promise<void> }).attach;
+      const generation = ++(app as unknown as { generation: number }).generation;
+      const hooks = (app as unknown as { hooks: (generation: number) => object }).hooks(generation);
+      await attach.call(app, openSimulatedLink(device, hooks, 200), generation);
+    });
+    (document.getElementById('demo-button') as HTMLButtonElement).click();
+    await page.settle();
+    expect(deviceArt().getAttribute('aria-label')).toContain('неизвестная модель');
+    expect(toastText()).toContain('неизвестная модель');
+    expect(toastText()).not.toContain('unknown model');
+  });
+
+  it('marks an unknown switch value as a mixed checkbox, which ARIA allows', () => {
+    const ui = createPaneUi(createStage(), false, () => undefined);
+    const row = switchRow(ui, (key) => key, 'test', 'Title', undefined, () => undefined);
+    const control = row.querySelector('button');
+    expect(control?.getAttribute('role')).toBe('checkbox');
+    expect(control?.getAttribute('aria-checked')).toBe('mixed');
+  });
+
+  it('has no way into the simulator when no gateway is wired in', () => {
     open({ simulator: false });
     const buttons = [...document.querySelectorAll('button')].map((button) => button.textContent?.trim());
-    expect(buttons).toContain('Connect a device');
-    expect(buttons).not.toContain('Try a simulated device');
+    expect(buttons).toContain('Connect (BT)');
+    expect(buttons).not.toContain('Simulator');
     expect(document.getElementById('demo-button')).toBeNull();
     expect(document.body.textContent).not.toMatch(/simulat/i);
   });
@@ -187,21 +387,21 @@ describe('intro', () => {
   });
 
   it('explains a missing or insecure Web Bluetooth without mentioning the simulator', () => {
-    const page = open({ support: null, simulator: false });
+    const page = open({ support: null, hidSupport: 'ok', simulator: false });
     expect(page.text('support-notice')).toBe(
       'This browser has no Web Bluetooth, so it cannot reach a device. Use Chrome, Edge or Opera on desktop or Android. On an iPhone or iPad, use Bluefy.',
     );
-    const insecure = open({ support: 'insecure', simulator: false });
+    const insecure = open({ support: 'insecure', hidSupport: 'ok', simulator: false });
     expect(insecure.text('support-notice')).toBe(
-      'Bluetooth only works on a secure page. Open Sphere over HTTPS or from localhost.',
+      'Bluetooth only works on a secure page. Open IGOOSE over HTTPS or from localhost.',
     );
   });
 
   it('offers the simulator beside Connect, with a line about it over the models', () => {
-    const page = open();
-    expect(page.button('Try a simulated device').id).toBe('demo-button');
-    expect(page.button('Try a simulated device').parentElement).toBe(
-      page.button('Connect a device').parentElement,
+    const page = open({ hidSupport: 'ok' });
+    expect(page.button('Simulator').id).toBe('demo-button');
+    expect(page.button('Simulator').parentElement).toBe(
+      page.button('Connect (BT)').parentElement,
     );
     expect(document.querySelector('.card-lead')?.textContent).toBe(
       'No device at hand? Pick a model to try it simulated.',
@@ -262,7 +462,7 @@ describe('intro', () => {
     page.button('Disconnect').click();
     await page.settle();
 
-    page.button('Connect a device').click();
+    page.button('Connect (BT)').click();
     await page.settle();
     expect(page.text('title-state')).toBe('ready');
     page.button('Disconnect').click();
@@ -271,6 +471,62 @@ describe('intro', () => {
     page.button('List every nearby device').click();
     await page.settle();
     expect(document.getElementById('workspace')?.hidden).toBe(false);
+  });
+
+  it('disables connection controls and saved devices while connecting', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const saved = { id: 'ble-1', name: 'IQOS ILUMA i', model: 'iluma-i' };
+    const page = open({ hold, stored: { last: saved, devices: { minera: saved } } });
+    const bt = document.getElementById('connect-button') as HTMLButtonElement;
+    const usb = document.getElementById('connect-usb-button') as HTMLButtonElement;
+    const all = document.getElementById('connect-all-button') as HTMLButtonElement;
+    const savedButton = (selector: string): HTMLButtonElement =>
+      document.querySelector<HTMLButtonElement>(selector) as HTMLButtonElement;
+    expect(savedButton('#saved-devices [data-key^="connect-"]').disabled).toBe(false);
+    expect(savedButton('#saved-devices [data-key="reconnect"]').disabled).toBe(false);
+
+    bt.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page.text('connect-button')).toBe('Connecting');
+    expect(page.text('connect-usb-button')).toBe('Connect (USB)');
+    expect(bt.disabled).toBe(true);
+    expect(usb.disabled).toBe(true);
+    expect(all.disabled).toBe(true);
+    expect(savedButton('#saved-devices [data-key^="connect-"]').disabled).toBe(true);
+    expect(savedButton('#saved-devices [data-key="reconnect"]').disabled).toBe(true);
+    expect(savedButton('#saved-devices [data-key^="forget-"]').disabled).toBe(false);
+
+    release();
+    await page.settle();
+    expect(page.text('connect-button')).toBe('Connect (BT)');
+  });
+
+  it('labels the USB button while connecting and shows its serial only on the page', async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const hid = fakeHidGateway('ok', { hold, serialNumber: 'ABC12345678901' });
+    const page = open({ hid });
+    const bt = document.getElementById('connect-button') as HTMLButtonElement;
+    const usb = document.getElementById('connect-usb-button') as HTMLButtonElement;
+
+    usb.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(page.text('connect-usb-button')).toBe('Connecting');
+    expect(page.text('connect-button')).toBe('Connect (BT)');
+    expect(usb.disabled).toBe(true);
+    release();
+    await page.settle();
+
+    expect(page.app.store.get().device?.info.serialNumber).toBe('ABC12345678901');
+    expect(page.text('device-pane')).toMatch(/serial numberABC12345678901/);
+    expect([...page.storage.values()].join('\n')).not.toContain('ABC12345678901');
+    expect(bt.textContent).toBe('Connect (BT)');
+    expect(usb.textContent).toBe('Connect (USB)');
   });
 });
 
@@ -287,7 +543,8 @@ describe('workspace', () => {
     expect(page.text('battery-level')).toBe('85%');
     expect(deviceArt().getAttribute('aria-label')).toBe('ILUMA i, battery 85%');
     expect(deviceArt().querySelector('canvas')).not.toBeNull();
-    expect(device).toMatch(/IQOS ILUMA iILUMA iSimulated/);
+    expect(device).toMatch(/IQOS ILUMA iCase: ILUMA iHolder: ILUMA iSimulated/);
+    expect(device).toMatch(/model numberP1V41M/);
     expect(device).toMatch(/product numberSIMCHARGER0001/);
     expect(device).toMatch(/holder firmwarev1\.2\.3\.24/);
     expect(device).toMatch(/serial numberN\/A/);
@@ -454,10 +711,34 @@ describe('workspace', () => {
     expect(document.querySelector('#device-pane .changed')?.textContent).toBe('40%');
     expect(deviceArt().getAttribute('aria-label')).toBe('ILUMA i, battery 40%');
 
+    // A redraw without a new command keeps the mark but does not replay it.
+    page.app.patch((state) => ({ ...state, i18n: { ...state.i18n } }));
+    expect(document.querySelector('#device-pane .changed.settled')).not.toBeNull();
+
     // The mark lasts until the next command, then the reading is old news.
     page.button('Refresh').click();
     await page.settle();
     expect(document.querySelector('#device-pane .changed')).toBeNull();
+  });
+
+  it('ignores a delayed toggle from a details element replaced by a redraw', async () => {
+    const page = await connectedPage();
+    const first = document.querySelector('.device-details') as HTMLDetailsElement;
+    first.open = false;
+    first.dispatchEvent(new Event('toggle'));
+    expect(first.open).toBe(false);
+
+    page.button('Refresh').click();
+    await page.settle();
+    const second = document.querySelector('.device-details') as HTMLDetailsElement;
+    expect(second).not.toBe(first);
+    expect(second.open).toBe(false);
+
+    first.open = true;
+    first.dispatchEvent(new Event('toggle'));
+    page.app.patch((state) => ({ ...state, i18n: { ...state.i18n } }));
+    const third = document.querySelector('.device-details') as HTMLDetailsElement;
+    expect(third.open).toBe(false);
   });
 
   it('keeps the details list as the user left it', async () => {
@@ -489,6 +770,32 @@ describe('workspace', () => {
     expect(deviceArt().getAttribute('aria-label')).toBe('ILUMA i, battery not read');
   });
 
+  it('shows the detected case and holder separately and hides what the holder lacks', async () => {
+    let page = open({ components: { holder: 'iluma', charger: 'iluma-i' } });
+    page.button('Connect (BT)').click();
+    await page.settle();
+    expect(page.text('device-pane')).toContain('Case: ILUMA i');
+    expect(page.text('device-pane')).toContain('Holder: ILUMA');
+    expect(document.getElementById('case-select')).toBeNull();
+    expect(document.getElementById('holder-select')).toBeNull();
+    expect(document.getElementById('flexpuff')).toBeNull();
+    expect(document.getElementById('battery')).toBeNull();
+    expect(document.getElementById('auto-start')).toBeNull();
+    expect(document.getElementById('light')).not.toBeNull();
+    expect(document.getElementById('gestures')).not.toBeNull();
+    expect(page.text('settings-pane')).toMatch(/Mixed holder and case/);
+    expect(page.text('settings-pane')).toContain('Not on the ILUMA holder: FlexPuff, FlexBattery, auto start.');
+
+    page = open({ components: { holder: 'iluma-i', charger: 'iluma' } });
+    page.button('Connect (BT)').click();
+    await page.settle();
+    expect(page.text('device-pane')).toContain('Case: ILUMA');
+    expect(page.text('device-pane')).toContain('Holder: ILUMA i');
+    expect(document.getElementById('flexpuff')).not.toBeNull();
+    expect(document.getElementById('battery')).not.toBeNull();
+    expect(document.getElementById('auto-start')).not.toBeNull();
+  });
+
   it('hides what the model lacks and says so', async () => {
     const page = open();
     page.button('ILUMA ONE').click();
@@ -505,7 +812,7 @@ describe('workspace', () => {
 
   it('saves a real device under a label from the form', async () => {
     const page = open();
-    page.button('Connect a device').click();
+    page.button('Connect (BT)').click();
     await page.settle();
 
     const input = document.getElementById('save-label') as HTMLInputElement;
@@ -518,7 +825,7 @@ describe('workspace', () => {
     input.value = 'my phone';
     form?.dispatchEvent(new Event('submit', { cancelable: true }));
     await page.settle();
-    expect(page.printed()).toContain('Usage: device save <label>');
+    expect(page.printed()).toContain('The label must not contain spaces');
 
     input.value = '  minera ';
     form?.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -529,7 +836,7 @@ describe('workspace', () => {
 
   it('keeps what is being typed in the save form while readings arrive', async () => {
     const page = open();
-    page.button('Connect a device').click();
+    page.button('Connect (BT)').click();
     await page.settle();
 
     const input = document.getElementById('save-label') as HTMLInputElement;
@@ -551,7 +858,7 @@ describe('workspace', () => {
     expect(document.querySelectorAll('#demo-button')).toHaveLength(1);
     expect(document.querySelectorAll('.card-lead')).toHaveLength(1);
     expect(document.querySelectorAll('.model-tile')).toHaveLength(6);
-    expect(document.querySelectorAll('#sphere canvas')).toHaveLength(1);
+    expect(document.querySelectorAll('#mascot canvas')).toHaveLength(1);
   });
 
   it('binds a fresh page after an earlier one', () => {
@@ -589,7 +896,8 @@ describe('workspace', () => {
     page.button('ILUMA PRIME').click();
     await page.settle();
     expect(page.text('title-device')).toBe('simulated ILUMA PRIME');
-    expect(page.button('ILUMA PRIME').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('#device-pane .options')).toBeNull();
+    expect(page.text('settings-pane')).not.toMatch(/Settings appear once/);
     expect(page.button('High')).toBeDefined();
   });
 });
@@ -622,6 +930,37 @@ describe('toasts', () => {
     expect(toastText()).toBe('');
   });
 
+  it('shows both a failed and a succeeding control clicked together', async () => {
+    const page = await connectedPage();
+    document.getElementById('toasts')?.replaceChildren();
+    vi.spyOn(page.app.session().iqos, 'lock').mockRejectedValue(new Error('the device said no'));
+    page.button('Locked').click();
+    page.button('Low').click();
+    await page.settle();
+    const items = [...document.querySelectorAll('#toasts .toast')].map((item) => item.textContent);
+    expect(items).toEqual(['the device said no', 'Brightness set to low']);
+  });
+
+  it('shows a read-back note instead of staying silent', async () => {
+    const page = await connectedPage();
+    document.getElementById('toasts')?.replaceChildren();
+    vi.spyOn(page.app.session().iqos, 'readBrightness').mockRejectedValue(new Error('GATT failed'));
+    page.button('Low').click();
+    await page.settle();
+    const items = [...document.querySelectorAll('#toasts .toast')].map((item) => item.textContent);
+    expect(items).toEqual(['Brightness set to low', 'Written, but reading it back failed: GATT failed']);
+  });
+
+  it('shows an answer for every control clicked while the first is still queued', async () => {
+    const page = await connectedPage();
+    document.getElementById('toasts')?.replaceChildren();
+    page.button('Low').click();
+    page.button('High').click();
+    await page.settle();
+    const items = [...document.querySelectorAll('#toasts .toast')].map((item) => item.textContent);
+    expect(items).toEqual(['Brightness set to low', 'Brightness set to high']);
+  });
+
   it('clears a toast after a few seconds', async () => {
     const page = await connectedPage();
     vi.useFakeTimers();
@@ -648,7 +987,7 @@ describe('session log', () => {
     await Promise.resolve();
     expect(writeText).toHaveBeenCalledOnce();
     const text = String(writeText.mock.calls[0]?.[0]);
-    expect(text).toMatch(/^Sphere 1\.2\.3 session log\n/);
+    expect(text).toMatch(/^IGOOSE 1\.2\.3 session log\n/);
     expect(text).toMatch(/iqos> brightness low\nBrightness set to low/);
     expect(text).toMatch(/\d\d:\d\d:\d\d\.\d{3} TX 00 C0 /);
     expect(text).toMatch(/ RX 00 /);
@@ -676,6 +1015,19 @@ describe('session log', () => {
     vi.useRealTimers();
   });
 
+  it('says Copy failed when the Clipboard API is unavailable', async () => {
+    const page = await connectedPage();
+    vi.stubGlobal('navigator', {});
+    vi.useFakeTimers();
+    const copy = page.button('Copy session log');
+    copy.click();
+    expect(copy.textContent).toBe('Copy failed');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(copy.textContent).toBe('Copy session log');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
   it('formats times, flagged frames and an empty session as text', () => {
     const at = new Date(2026, 0, 2, 3, 4, 5, 6).getTime();
     expect(formatTime(at)).toBe('03:04:05.006');
@@ -686,7 +1038,7 @@ describe('session log', () => {
       ]),
     ).toBe('03:04:05.006 TX 00 C0\n03:04:05.006 ?? 00 08  ; no request is waiting for this frame');
     expect(sessionLog({ console: [], wire: [] }, '9.9.9')).toBe(
-      'Sphere 9.9.9 session log\n\n== Commands ==\n(none)\n\n== Frames ==\n(none)\n',
+      'IGOOSE 9.9.9 session log\n\n== Commands ==\n(none)\n\n== Frames ==\n(none)\n',
     );
   });
 });
@@ -697,21 +1049,21 @@ describe('dot screens', () => {
     expect([...levels]).toEqual([0, 1, 1, 0, 0, 1]);
   });
 
-  it('paints every dot, lit or resting, in the canvas colour', () => {
+  it('paints every lit pixel in the canvas colour and leaves empty cells alone', () => {
     const canvas = fakeCanvas();
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({ color: 'rgb(10, 20, 30)' } as CSSStyleDeclaration);
     const screen = createDotScreen(2, 1, (column) => column);
     expect(screen.element.width).toBe(screen.element.height * 2);
     screen.paint(0);
-    expect(canvas.inks()).toEqual(['rgba(10, 20, 30, 0.110)', 'rgba(10, 20, 30, 1.000)']);
+    expect(canvas.inks()).toEqual(['rgba(10, 20, 30, 1.000)']);
 
-    // A new scene repaints at once; a colour that cannot be read falls back to white.
+    // A new scene repaints at once; an empty scene puts no ink down.
     vi.restoreAllMocks();
     const fallback = fakeCanvas();
     const plain = createDotScreen(1, 1, () => 1);
     plain.show(() => 0);
     expect(fallback.frames()).toBe(1);
-    expect(fallback.inks()).toEqual(['rgba(255, 255, 255, 0.110)']);
+    expect(fallback.inks()).toEqual([]);
     vi.restoreAllMocks();
   });
 
@@ -723,7 +1075,7 @@ describe('dot screens', () => {
     const first = moving.frames();
     expect(first).toBeGreaterThan(0);
     await vi.advanceTimersByTimeAsync(500);
-    // The globe and the six model tiles are all on the page.
+    // The mascot and the six model tiles are all on the page.
     expect(moving.frames()).toBeGreaterThan(first + 20);
     vi.restoreAllMocks();
 
@@ -792,7 +1144,7 @@ describe('dot screens', () => {
       throw new Error('no canvas here');
     });
     const page = open();
-    page.button('Try a simulated device').click();
+    page.button('Simulator').click();
     await page.settle();
     expect(page.text('title-state')).toBe('ready');
     vi.restoreAllMocks();
@@ -803,14 +1155,73 @@ describe('pictures', () => {
   const guide = (scene: Scene, time = 1): number => lit(scene, GUIDE_COLUMNS, GUIDE_ROWS, time);
   const device = (scene: Scene, time = 1): Float32Array => sample(scene, DEVICE_COLUMNS, DEVICE_ROWS, time);
 
-  it('draws a round globe that turns', () => {
-    const scene = globeScene();
-    const frame = sample(scene, GLOBE_SIZE, GLOBE_SIZE, 1);
-    const corner = (frame[0] ?? 0) + (frame[GLOBE_SIZE - 1] ?? 0) + (frame[frame.length - 1] ?? 0);
-    expect(corner).toBe(0);
-    expect(frame.filter((level) => level > 0.5).length).toBeGreaterThan(200);
-    expect(sample(scene, GLOBE_SIZE, GLOBE_SIZE, 1)).toEqual(frame);
-    expect(sample(scene, GLOBE_SIZE, GLOBE_SIZE, 2)).not.toEqual(frame);
+  it('keeps every sprite rectangular and within its brightness alphabet', () => {
+    const allowed = new Set([' ', '.', ':', '-', '=', '+', '*', '#']);
+    for (const [model, rows] of Object.entries(DEVICE_SPRITES)) {
+      expect(rows, model).toHaveLength(SPRITE_ROWS);
+      for (const [index, row] of rows.entries()) {
+        expect(row.length, `${model}:${index}`).toBe(SPRITE_COLUMNS);
+        for (const character of row) expect(allowed.has(character), `${model}:${index}:${character}`).toBe(true);
+      }
+    }
+    expect(GOOSE_SPRITE).toHaveLength(GOOSE_ROWS);
+    for (const [index, row] of GOOSE_SPRITE.entries()) {
+      expect(row.length, `goose:${index}`).toBe(GOOSE_COLUMNS);
+      for (const character of row) expect(allowed.has(character), `goose:${index}:${character}`).toBe(true);
+    }
+  });
+
+  it('stops bobbing, takes out an IQOS and exhales smoke on the easter egg', () => {
+    const at = (scene: Scene, column: number, row: number, time = 0): number =>
+      sample(scene, GOOSE_COLUMNS, GOOSE_ROWS, time)[row * GOOSE_COLUMNS + column] ?? 0;
+    const egg = gooseEggScene(0.2);
+    // Static while puffing: the stage time does not move the goose.
+    expect(sample(egg, GOOSE_COLUMNS, GOOSE_ROWS, 0)).toEqual(
+      sample(egg, GOOSE_COLUMNS, GOOSE_ROWS, 0.9),
+    );
+    // The stick appears beside the resting goose and is held lower than the old beak-height pose.
+    expect(at(gooseScene(), 22, 12)).toBe(0);
+    expect(at(egg, 22, 12)).toBeGreaterThan(0);
+    const held = gooseEggScene(1.2);
+    expect(at(held, 22, 2)).toBe(0);
+    expect(at(held, 22, 6)).toBeGreaterThan(0);
+    const smoke = gooseEggScene(3.4);
+    const resting = gooseScene();
+    const stage = (scene: Scene, column: number, row: number): number =>
+      sample(scene, GOOSE_STAGE_COLUMNS, GOOSE_ROWS, 0)[row * GOOSE_STAGE_COLUMNS + column] ?? 0;
+    let puffs = 0;
+    for (let row = 0; row < 5; row++) {
+      for (let column = 24; column < GOOSE_STAGE_COLUMNS; column++) {
+        expect(stage(resting, column, row)).toBe(0);
+        if (stage(smoke, column, row) > 0) puffs++;
+      }
+    }
+    expect(puffs).toBeGreaterThan(0);
+    // The still frame used under reduced motion is non-empty and differs from rest.
+    const still = sample(gooseEggScene(2.6), GOOSE_STAGE_COLUMNS, GOOSE_ROWS, 0);
+    expect(still.filter((level) => level > 0).length).toBeGreaterThan(0);
+    expect(still).not.toEqual(sample(resting, GOOSE_STAGE_COLUMNS, GOOSE_ROWS, 0));
+    // It is not exhaled while the stick is still held or being raised.
+    const early = gooseEggScene(1.2);
+    for (let row = 0; row < 5; row++) {
+      for (let column = 24; column < GOOSE_STAGE_COLUMNS; column++) {
+        expect(stage(early, column, row)).toBe(0);
+      }
+    }
+    // It is put back where it came from before the animation ends.
+    const before = at(gooseEggScene(0), 22, 12);
+    expect(before).toBeGreaterThan(0);
+    expect(at(gooseEggScene(GOOSE_EGG_SECONDS - 0.05), 22, 12)).toBe(0);
+  });
+
+  it('draws the mascot goose, and it bobs', () => {
+    const scene = gooseScene();
+    const frame = sample(scene, GOOSE_COLUMNS, GOOSE_ROWS, 0);
+    expect(frame[0]).toBe(0);
+    expect(frame[frame.length - 1]).toBe(0);
+    expect(frame.filter((level) => level > 0.5).length).toBeGreaterThan(100);
+    expect(sample(scene, GOOSE_COLUMNS, GOOSE_ROWS, 1.8)).toEqual(frame);
+    expect(sample(scene, GOOSE_COLUMNS, GOOSE_ROWS, 0.9)).not.toEqual(frame);
   });
 
   it('draws each supported model differently', () => {
@@ -829,21 +1240,25 @@ describe('pictures', () => {
     expect(unknown.some((level) => level > 0)).toBe(true);
   });
 
-  it('fills the device with its battery level', () => {
-    for (const model of ['iluma-i', 'iluma-prime', 'iluma-one', 'iluma-i-one'] as const) {
-      const count = (level: number | null): number =>
-        lit(deviceScene(model, { level, finding: false }), DEVICE_COLUMNS, DEVICE_ROWS, 2);
-      expect(count(100)).toBeGreaterThan(count(50));
-      expect(count(50)).toBeGreaterThan(count(1));
-      // Any charge at all shows; none shows nothing.
-      expect(count(1)).toBeGreaterThan(count(0));
+  it('keeps the boxes still and animates the indicators on the sticks', () => {
+    // The battery level no longer changes the picture: no gauge is drawn on the devices.
+    for (const model of ['iluma-i', 'iluma-one'] as const) {
+      expect(device(deviceScene(model, { level: 10, finding: false }), 0.5)).toEqual(
+        device(deviceScene(model, { level: 100, finding: false }), 0.5),
+      );
     }
 
-    // A low battery blinks; an unread one sweeps a single row.
-    const low = deviceScene('iluma-i', { level: 10, finding: false });
-    expect(device(low, 0.2)).not.toEqual(device(low, 0.65));
-    const unread = deviceScene('iluma-i', { level: null, finding: false });
-    expect(device(unread, 0.1)).not.toEqual(device(unread, 0.9));
+    // Screens count down on ILUMA i models and on ILUMA i ONE.
+    for (const model of ['iluma-i', 'iluma-i-one'] as const) {
+      const scene = deviceScene(model, { level: 50, finding: false });
+      expect(device(scene, 0)).not.toEqual(device(scene, 1.2));
+    }
+
+    // Single LEDs pulse on the earlier holders and on ILUMA ONE.
+    for (const model of ['iluma', 'iluma-one'] as const) {
+      const scene = deviceScene(model, { level: 50, finding: false });
+      expect(device(scene, 0)).not.toEqual(device(scene, 0.55));
+    }
   });
 
   it('shakes the device while it is being found', () => {

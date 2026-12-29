@@ -13,7 +13,8 @@
  * `00` is the BLE fragment countdown of a frame that fits in one write; longer
  * frames are split into 20-byte writes whose first byte counts down to zero.
  *
- * Ported from `src/protocol/scp.rs` of the `iqos` crate.
+ * Frame layout and CRC-16 follow the official web app and `iqos-lab`; classic
+ * command constants follow the `iqos` crate.
  */
 import { toHex } from './bytes';
 import { decodeError, encodeError } from './errors';

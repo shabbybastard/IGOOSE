@@ -1,6 +1,6 @@
 import { bytesEqual, hasPrefix } from './bytes';
 import { decodeError, encodeError, unsupportedError } from './errors';
-import { type DeviceModel, modelLabel, supports } from './model';
+import { type DeviceModel, type HolderModel, modelLabel, supports } from './model';
 import { classicFrame } from './scp';
 
 /**
@@ -19,6 +19,13 @@ export interface VibrationSettings {
 
 export const LOAD_VIBRATION = classicFrame(0xc9, 0x00, 0x23);
 export const LOAD_CHARGE_VIBRATION = classicFrame(0xc9, 0x07, 0x04, [0x04, 0x00, 0x00, 0x00]);
+/** Original ILUMA holders answer the charge-start read on sub-id 2, not 4. */
+export const LOAD_CHARGE_VIBRATION_ILUMA = classicFrame(0xc9, 0x07, 0x04, [0x02, 0x00, 0x00, 0x00]);
+
+/** The charge-start read a given holder generation expects. */
+export function loadChargeVibration(holder: HolderModel | undefined): Uint8Array {
+  return holder === 'iluma' ? LOAD_CHARGE_VIBRATION_ILUMA : LOAD_CHARGE_VIBRATION;
+}
 
 /** Start a vibration burst (Find My IQOS). Stop it with `STOP_VIBRATE`. */
 export const START_VIBRATE = classicFrame(0xc0, 0x45, 0x22, [0x01, 0x1e, 0x00, 0x00]);
@@ -77,9 +84,17 @@ export function parseChargeVibration(frame: Uint8Array): boolean {
   if (frame.length < 19) {
     throw decodeError('invalid charge-start vibration response: frame too short');
   }
+  if (!hasPrefix(frame, [0x00, 0x08, 0x8b, 0x04])) {
+    throw decodeError('invalid charge-start vibration response: header mismatch');
+  }
   if (bytesEqual(frame, CHARGE_ON_RESPONSE)) return true;
   if (bytesEqual(frame, CHARGE_OFF_RESPONSE)) return false;
-  throw decodeError('unknown charge-start vibration response');
+  // The original ILUMA holder echoes sub-id 2 in the first payload byte and
+  // uses the same marker at byte 9 (00 on, 09 off). Fall back to the crate's
+  // flag byte for any other layout.
+  if (frame[9] === 0x00) return true;
+  if (frame[9] === 0x09) return false;
+  return frame[8] === 0x01;
 }
 
 function mainVibrationCommand(settings: VibrationSettings): Uint8Array {

@@ -4,6 +4,7 @@
  * for console argument mistakes.
  */
 import type { MessageRef } from '../i18n/message';
+import type { MessageKey } from '../i18n/messages/en';
 
 export type ErrorKind = 'transport' | 'encode' | 'decode' | 'unsupported' | 'usage';
 
@@ -44,6 +45,26 @@ const KIND_PREFIX: Record<ErrorKind, string> = {
   unsupported: 'unsupported operation: ',
   usage: '',
 };
+
+/** Known low-level failures that the page can say in its own language. */
+const DETAIL_KEYS: Readonly<Record<string, MessageKey | undefined>> = {
+  'timed out waiting for the device to answer': 'error.timeout',
+  'the device did not answer': 'error.timeout',
+};
+
+/** Any thrown value as a message the page can render in its own language. */
+export function errorRef(error: unknown): MessageRef {
+  if (!(error instanceof SphereError)) {
+    return { key: 'error.plain', params: { detail: error instanceof Error ? error.message : String(error) } };
+  }
+  if (error.kind === 'usage') return error.ref ?? { key: 'error.plain', params: { detail: error.message } };
+  let detail: string | MessageRef = error.ref ?? error.message;
+  if (error.ref === undefined) {
+    const key = DETAIL_KEYS[error.message];
+    if (key !== undefined) detail = { key };
+  }
+  return { key: `error.${error.kind}`, params: { detail } };
+}
 
 /** Render any thrown value as one line of user-facing text. */
 export function describeError(error: unknown): string {

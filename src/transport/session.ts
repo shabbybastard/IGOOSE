@@ -3,17 +3,18 @@
  *
  * One request is on the wire at a time. A reply is accepted only when its
  * command identity matches the pending request and it passes length, CRC and
- * device-error checks; everything else is reported as a stray frame and
- * otherwise ignored. Ported from the request path of `src/ble.rs` in the
- * `iqos` crate.
+ * device-error checks; unrelated frames are reported as stray and ignored,
+ * while a malformed fragment or a bad matching reply fails the pending
+ * request. Ported from the request path of `src/ble.rs` in the `iqos` crate.
  *
  * One deliberate difference: upstream invalidates the whole session after a
  * timeout, forcing a reconnect. SCP frames carry no sequence number, so if a
  * command times out and the same command is sent again, a late reply to the
- * first can be taken for the second. Every command here is idempotent, which
- * makes that a stale reading at worst, so this session stays usable instead.
+ * first can be taken for the second. Most commands are reads or idempotent,
+ * but lock and Find My IQOS change state, so a stale reply is a rare risk;
+ * see `Backlog.md`. The session stays usable instead of forcing a reconnect.
  */
-import { describeError, encodeError, decodeError, transportError } from '../protocol/errors';
+import { SphereError, describeError, encodeError, decodeError, transportError } from '../protocol/errors';
 import { FrameAssembler, fragment, frameError, headersMatch, responseError } from '../protocol/scp';
 
 /** The byte channel a session drives: GATT in the browser, a simulator in tests. */
@@ -140,7 +141,7 @@ export class ScpSession implements Transport {
     } catch (error) {
       this.assembler.reset();
       this.onWire({ direction: 'stray', frame: chunk, note: describeError(error) });
-      this.pending?.settle(decodeError(describeError(error)));
+      this.pending?.settle(error instanceof SphereError ? error : decodeError(describeError(error)));
       return;
     }
     if (frame === null) return;

@@ -28,6 +28,7 @@ class FakeCharacteristic extends EventTarget {
   constructor(
     readonly uuid: string,
     private readonly device: SimulatedDevice,
+    private readonly hangBatteryRead = false,
   ) {
     super();
   }
@@ -49,6 +50,7 @@ class FakeCharacteristic extends EventTarget {
   async readValue(): Promise<DataView> {
     switch (this.uuid) {
       case BATTERY_CHARACTERISTIC_UUID:
+        if (this.hangBatteryRead) return new Promise(() => undefined);
         return view(this.device.batteryValue());
       case MODEL_NUMBER_UUID:
         return text('M0022\0');
@@ -72,6 +74,10 @@ export interface FakeDeviceOptions {
   readonly withoutDeviceInfo?: boolean;
   /** Leave out the IQOS core service, as a non-IQOS device would. */
   readonly withoutCore?: boolean;
+  /** Never resolve the first service lookup, to exercise the handshake deadline. */
+  readonly hangService?: boolean;
+  /** Never resolve the battery characteristic read, to exercise its timeout. */
+  readonly hangBatteryRead?: boolean;
 }
 
 export class FakeBluetoothDevice extends EventTarget {
@@ -130,6 +136,7 @@ export class FakeBluetoothDevice extends EventTarget {
   }
 
   private async service(uuid: string): Promise<unknown> {
+    if (this.options.hangService === true) return new Promise(() => undefined);
     const known =
       (uuid === CORE_SERVICE_UUID && this.options.withoutCore !== true) ||
       (uuid === DEVICE_INFO_SERVICE_UUID && this.options.withoutDeviceInfo !== true);
@@ -138,7 +145,7 @@ export class FakeBluetoothDevice extends EventTarget {
       getCharacteristic: async (characteristic: string) =>
         characteristic === SCP_CHARACTERISTIC_UUID
           ? this.scp
-          : new FakeCharacteristic(characteristic, this.simulated),
+          : new FakeCharacteristic(characteristic, this.simulated, this.options.hangBatteryRead === true),
     };
   }
 }

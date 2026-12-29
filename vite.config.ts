@@ -12,7 +12,7 @@ const { version } = JSON.parse(readFileSync(new URL('./package.json', import.met
  *
  * The dev server is exempt: Vite's HMR needs a websocket and inline styles.
  */
-const CSP = [
+export const CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
@@ -26,7 +26,7 @@ const CSP = [
 
 function cspMeta(): Plugin {
   return {
-    name: 'sphere-csp-meta',
+    name: 'igoose-csp-meta',
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
@@ -40,22 +40,18 @@ function cspMeta(): Plugin {
 }
 
 /**
- * The simulated device is a development aid. Exactly two things get it: the
- * dev server, and `vite build --mode debug` (`pnpm build:debug`), which
- * writes to its own directory so it is never mistaken for the site. Every
- * other build, whatever its mode is called, is built without it.
+ * Every build writes the same production site, simulator included. The
+ * relative base lets the same files work at a domain root or a GitHub Pages
+ * project path such as `/IGOOSE/`.
  */
-const DEBUG_MODE = 'debug';
-
-export default defineConfig(({ command, mode }) => ({
+export default defineConfig((_env) => ({
   base: './',
   plugins: [cspMeta()],
   define: {
     __APP_VERSION__: JSON.stringify(version),
-    __SIMULATOR__: JSON.stringify(command === 'serve' || mode === DEBUG_MODE),
   },
   build: {
-    outDir: mode === DEBUG_MODE ? 'dist-debug' : 'dist',
+    outDir: 'dist',
     target: 'es2022',
     sourcemap: false,
     modulePreload: { polyfill: false },

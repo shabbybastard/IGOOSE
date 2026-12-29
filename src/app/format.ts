@@ -1,7 +1,7 @@
 /** Console output text, kept close to what the `iqos` CLI prints. */
 import type { DeviceStatus } from '../device/iqos';
 import { type Diagnosis, formatFirmware } from '../protocol/identity';
-import { type DeviceModel, modelLabel, supports } from '../protocol/model';
+import { type DeviceComponents, type DeviceModel, modelLabel, supportsDevice } from '../protocol/model';
 import type { VibrationSettings } from '../protocol/vibration';
 import { type DeviceBook, sortedLabels } from '../storage/devices';
 import type { ConnectedDevice, FlexBatteryState } from './state';
@@ -9,7 +9,7 @@ import type { ConnectedDevice, FlexBatteryState } from './state';
 export const onOff = (value: boolean): string => (value ? 'on' : 'off');
 export const enabledText = (value: boolean): string => (value ? 'enabled' : 'disabled');
 
-/** What to show for the serial number, which browsers refuse to read. */
+/** What to show for the serial number: hidden over Bluetooth, reported over USB. */
 export function serialText(device: ConnectedDevice): string {
   if (device.info.serialNumber !== undefined) return device.info.serialNumber;
   return device.kind === 'ble' ? 'hidden by the browser' : 'N/A';
@@ -86,25 +86,33 @@ export function formatSavedDevices(book: DeviceBook): string[] {
 
 /**
  * `help` output. With no device connected, every command is listed. `demo`
- * is listed only where the build has a simulator to run it.
+ * is listed only when the app has a simulator to run it.
  */
-export function helpLines(model: DeviceModel | null, simulator: boolean): string[] {
-  const has = (capability: Parameters<typeof supports>[1]): boolean =>
-    model === null || supports(model, capability);
+export function helpLines(
+  model: DeviceModel | null,
+  simulator: boolean,
+  components: DeviceComponents | null = null,
+): string[] {
+  const has = (capability: Parameters<typeof supportsDevice>[2]): boolean =>
+    model === null || supportsDevice(model, components, capability);
 
   const lines = [
     'Available commands:',
     '  connect [label|--last|--all]   Connect over Bluetooth',
+    '  connect usb                    Connect over USB (WebHID)',
     ...(simulator ? ['  demo [model]                   Connect to a simulated device'] : []),
     '  disconnect                     Close the connection',
     '  battery                        Display battery level',
     '  device [list|save|remove]      Manage saved device labels',
     '  findmyiqos                     Vibrate the device until Enter is pressed',
-    '  version                        Display the Sphere version',
+    '  version                        Display the IGOOSE version',
   ];
   if (has('lock')) lines.push('  lock | unlock                  Lock or unlock the device');
   if (has('autostart')) lines.push('  autostart [on|off|status]      Configure auto-start');
-  lines.push('  diagnosis                      Retrieve telemetry data');
+  lines.push(
+    '  diagnosis                      Retrieve telemetry data',
+    '  register <address> <register>  Read a raw 10-bit register as hex',
+  );
 
   const deviceCommands: string[] = [];
   if (has('brightness')) deviceCommands.push('  brightness [high|low]          Set brightness');

@@ -17,10 +17,12 @@ export type Run = (line: string) => void;
 export interface Memory {
   baseline: Map<string, string>;
   readonly latest: Map<string, string>;
+  /** The value a row last showed as changed, so a redraw does not replay it. */
+  readonly animated: Map<string, string>;
 }
 
 export function createMemory(): Memory {
-  return { baseline: new Map(), latest: new Map() };
+  return { baseline: new Map(), latest: new Map(), animated: new Map() };
 }
 
 /** Start a new comparison: what is on screen now becomes the baseline. */
@@ -31,6 +33,7 @@ export function commitMemory(memory: Memory): void {
 export function clearMemory(memory: Memory): void {
   memory.baseline = new Map();
   memory.latest.clear();
+  memory.animated.clear();
 }
 
 /** What the panes keep between redraws. Everything else comes from the state. */
@@ -129,7 +132,8 @@ export function switchRow(
       key,
       attrs: {
         type: 'button',
-        role: 'switch',
+        // `mixed` is only valid for a checkbox; a known value is a switch.
+        role: on === undefined ? 'checkbox' : 'switch',
         'aria-checked': checked,
         'aria-describedby': options.note === undefined ? undefined : noteId(key),
       },

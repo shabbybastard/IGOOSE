@@ -144,12 +144,13 @@ describe('ScpSession', () => {
     await assertion;
   });
 
-  it('rejects the pending request when fragments are malformed', async () => {
+  it('rejects the pending request when fragments are malformed, without double prefixes', async () => {
     const reply = session.request(LOAD_BRIGHTNESS);
-    const assertion = expect(reply).rejects.toThrow(/fragment/);
+    const caught = reply.then(() => { throw new Error('expected a rejection'); }, (error: unknown) => error as Error);
     await flush();
     port.emit('02 01');
-    await assertion;
+    const error = await caught;
+    expect(error.message).toBe('invalid BLE fragment length or countdown');
     expect(wire.at(-1)?.direction).toBe('stray');
   });
 

@@ -1,23 +1,21 @@
 /**
- * Dot-matrix pictures. A scene says how bright each dot of a grid is at a
- * moment in time; a screen paints a scene onto a canvas as round dots; the
- * stage keeps the screens on the page moving.
+ * Pixel-matrix pictures. A scene says how bright each pixel of a grid is at
+ * a moment in time; a screen paints a scene onto a canvas as square pixels;
+ * the stage keeps the screens on the page moving.
  *
- * Unlit dots stay faintly visible, so a picture reads as a panel of lamps
- * rather than as shapes on a blank ground.
+ * An empty cell is transparent, so pictures sit on the card or the page
+ * behind them. The canvas is rendered at a small resolution and scaled up
+ * with `image-rendering: pixelated` by the stylesheet.
  */
 
-/** Brightness, 0 to 1, of the dot at `column`, `row` at `time` seconds. */
+/** Brightness, 0 to 1, of the cell at `column`, `row` at `time` seconds. */
 export type Scene = (column: number, row: number, time: number) => number;
 
-/** Canvas pixels per dot. The stylesheet scales the canvas to its container. */
-const CELL = 14;
-const DOT_RADIUS = CELL * 0.33;
-/** How visible a dot is when it is off. */
-const REST = 0.11;
+/** Canvas pixels per cell. The stylesheet scales the canvas to its container. */
+const CELL = 12;
 const FRAME_SECONDS = 0.09;
 /** The moment shown when motion is unwanted: mid-loop, so nothing is blank. */
-const STILL_TIME = 1.3;
+export const STILL_TIME = 1.3;
 
 /** Sample a whole grid, row by row, with every value held to 0..1. */
 export function sample(scene: Scene, columns: number, rows: number, time: number): Float32Array {
@@ -47,7 +45,7 @@ function inkColour(canvas: HTMLCanvasElement): string {
 }
 
 /**
- * A canvas `columns` dots wide and `rows` dots tall. A browser that cannot
+ * A canvas `columns` cells wide and `rows` cells tall. A browser that cannot
  * give a 2D context shows an empty canvas and nothing else goes wrong.
  */
 export function createDotScreen(columns: number, rows: number, initial: Scene): DotScreen {
@@ -74,10 +72,11 @@ export function createDotScreen(columns: number, rows: number, initial: Scene): 
     for (let row = 0; row < rows; row++) {
       for (let column = 0; column < columns; column++) {
         const level = levels[row * columns + column] ?? 0;
-        context.fillStyle = `rgba(${ink}, ${(REST + (1 - REST) * level).toFixed(3)})`;
-        context.beginPath();
-        context.arc((column + 0.5) * CELL, (row + 0.5) * CELL, DOT_RADIUS, 0, Math.PI * 2);
-        context.fill();
+        // Four hard shades, so every picture reads as pixel art, not a glow.
+        const shade = Math.round(level * 4) / 4;
+        if (shade <= 0) continue;
+        context.fillStyle = `rgba(${ink}, ${shade.toFixed(3)})`;
+        context.fillRect(column * CELL, row * CELL, CELL, CELL);
       }
     }
   };
@@ -95,6 +94,8 @@ export function createDotScreen(columns: number, rows: number, initial: Scene): 
 }
 
 export interface Stage {
+  /** Whether reduced motion is requested, so screens hold one still frame. */
+  readonly reducedMotion: boolean;
   /**
    * The screen called `key`, created on first use. Later calls hand back the
    * same canvas showing the new scene, so a redraw of the page around it does
@@ -128,7 +129,8 @@ export function createStage(): Stage {
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const tick = (): void => {
-    if (document.hidden) return;
+    // A timer can outlive the page in tests or a torn-down document.
+    if (typeof document === 'undefined' || document.hidden) return;
     time += FRAME_SECONDS;
     for (const screen of screens.values()) {
       if (screen.element.isConnected && !offscreen.has(screen.element)) screen.paint(time);
@@ -136,6 +138,7 @@ export function createStage(): Stage {
   };
 
   return {
+    reducedMotion: still,
     screen: (key, columns, rows, scene) => {
       const existing = screens.get(key);
       if (existing !== undefined && existing.columns === columns && existing.rows === rows) {

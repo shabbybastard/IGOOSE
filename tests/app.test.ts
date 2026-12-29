@@ -10,7 +10,9 @@ import type {
   BluetoothGateway,
   BluetoothSupport,
   DeviceLink,
+  HidGateway,
   LinkHooks,
+  LinkSupport,
   OpenRequest,
 } from '../src/transport/link';
 import {
@@ -40,6 +42,8 @@ class FakeBluetooth implements BluetoothGateway {
   failure: Error | null = null;
   options: SimulatorOptions = {};
   hooks: LinkHooks = {};
+  /** When set, `open` waits for it before returning a link. */
+  hold: Promise<void> | null = null;
 
   support(): BluetoothSupport {
     return this.supportLevel;
@@ -47,6 +51,7 @@ class FakeBluetooth implements BluetoothGateway {
 
   async open(request: OpenRequest, hooks: LinkHooks): Promise<DeviceLink> {
     this.requests.push(request);
+    if (this.hold !== null) await this.hold;
     if (this.failure !== null) throw this.failure;
     const device = new SimulatedDevice(this.options);
     this.devices.push(device);
@@ -62,6 +67,39 @@ class FakeBluetooth implements BluetoothGateway {
   }
 }
 
+/** Stands in for WebHID: hands out simulated devices as if they were USB. */
+class FakeHid implements HidGateway {
+  supportLevel: LinkSupport = 'ok';
+  failure: Error | null = null;
+  options: SimulatorOptions = {};
+  devices: SimulatedDevice[] = [];
+  hooks: LinkHooks = {};
+  hold: Promise<void> | null = null;
+
+  support(): LinkSupport {
+    return this.supportLevel;
+  }
+
+  async open(hooks: LinkHooks): Promise<DeviceLink> {
+    if (this.hold !== null) await this.hold;
+    if (this.failure !== null) throw this.failure;
+    const device = new SimulatedDevice(this.options);
+    this.devices.push(device);
+    this.hooks = hooks;
+    const link = openSimulatedLink(device, hooks, 200);
+    return {
+      ...link,
+      kind: 'usb',
+      id: 'usb-device-1',
+      info: {
+        serialNumber: 'ABC12345678901',
+        modelNumber: '42PT',
+        softwareRevision: 'v141.4.1.24',
+      },
+    };
+  }
+}
+
 interface Harness {
   app: App;
   bluetooth: FakeBluetooth;
@@ -72,15 +110,16 @@ interface Harness {
   run: (...lines: string[]) => Promise<string[]>;
 }
 
-/** `simulator: false` builds the app the way a production build does. */
+/** `simulator: false` builds an app without a simulator gateway, as some unit tests want. */
 function harness(
   bluetooth: FakeBluetooth | null = new FakeBluetooth(),
-  options: { simulator?: boolean } = {},
+  options: { simulator?: boolean; hid?: HidGateway | null } = {},
 ): Harness {
   const storage = new MemoryStore();
   const app = new App({
     storage,
     bluetooth,
+    hid: options.hid ?? null,
     version: '9.9.9',
     simulator: options.simulator === false ? null : createSimulator({ latencyMs: 0 }),
     now: () => 1000,
@@ -119,7 +158,8 @@ describe('connecting', () => {
     const help = await h.run('help');
     expect(help[0]).toBe('Available commands:');
     expect(help.join('\n')).toMatch(/flexbattery/);
-    expect(await h.run('version')).toEqual(['sphere 9.9.9']);
+    expect(help.join('\n')).toMatch(/^ {2}register <address> <register>/m);
+    expect(await h.run('version')).toEqual(['igoose 9.9.9']);
   });
 
   it('tells a disconnected user how to connect', async () => {
@@ -233,6 +273,89 @@ describe('connecting', () => {
     expect(await h.run('quit')).toEqual(['Goodbye!', 'Disconnected.']);
     expect(h.state().phase).toBe('idle');
   });
+
+  it('cancels a pending connection when exiting', async () => {
+    const h = harness();
+    let release!: () => void;
+    h.bluetooth.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = h.app.run('connect');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.state().phase).toBe('connecting');
+    expect(h.state().connectingTransport).toBe('ble');
+    expect(await h.run('exit')).toEqual(['Goodbye!']);
+    expect(h.state().phase).toBe('idle');
+    expect(h.state().connectingTransport).toBeNull();
+    release();
+    await pending;
+    expect(h.state().phase).toBe('idle');
+    expect(h.state().device).toBeNull();
+  });
+});
+
+describe('USB (WebHID)', () => {
+  it('connects, reads settings and does not save the device', async () => {
+    const hid = new FakeHid();
+    const h = harness(new FakeBluetooth(), { hid });
+    const out = await h.run('connect usb');
+    expect(out[0]).toBe('Connected to IQOS ILUMA i (ILUMA i)');
+    expect(h.state().phase).toBe('connected');
+    expect(h.state().connectingTransport).toBeNull();
+    expect(h.state().device).toMatchObject({ kind: 'usb', id: 'usb-device-1' });
+    expect(h.state().device?.info.serialNumber).toBe('ABC12345678901');
+    expect(h.state().book.last).toBeUndefined();
+    expect(h.storage.data.has(STORAGE_KEY)).toBe(false);
+    expect(await h.run('device save usbdev')).toEqual([
+      'A USB device is not saved; connect it from the browser chooser with connect usb.',
+    ]);
+    const register = await h.run('register C0 00');
+    expect(register).toHaveLength(1);
+    expect(register[0]).toMatch(/^C0:00 -> /);
+    expect(await h.run('disconnect')).toEqual(['Disconnected.']);
+    expect(h.state().phase).toBe('idle');
+  });
+
+  it('explains missing or insecure WebHID and stays idle', async () => {
+    const none = harness(new FakeBluetooth(), { hid: null });
+    expect(none.state().hidSupport).toBe('unsupported');
+    expect((await none.run('connect usb'))[0]).toMatch(/^Error: transport error: This browser has no WebHID/);
+    expect(none.state().phase).toBe('idle');
+
+    const insecure = new FakeHid();
+    insecure.supportLevel = 'insecure';
+    const h = harness(new FakeBluetooth(), { hid: insecure });
+    expect((await h.run('connect usb'))[0]).toMatch(/USB needs a secure page/);
+    expect(h.state().phase).toBe('idle');
+  });
+
+  it('reports a cancelled USB chooser and returns to idle', async () => {
+    const hid = new FakeHid();
+    hid.failure = Object.assign(new Error('User cancelled'), { name: 'NotFoundError' });
+    const h = harness(new FakeBluetooth(), { hid });
+    expect(await h.run('connect usb')).toEqual(['No device was selected.']);
+    expect(h.state().phase).toBe('idle');
+    expect(h.state().connectingTransport).toBeNull();
+  });
+
+  it('cancels a pending USB connection when exiting', async () => {
+    const hid = new FakeHid();
+    let release!: () => void;
+    hid.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = harness(new FakeBluetooth(), { hid });
+    const pending = h.app.run('connect usb');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.state().phase).toBe('connecting');
+    expect(h.state().connectingTransport).toBe('usb');
+    expect(await h.run('exit')).toEqual(['Goodbye!']);
+    expect(h.state().phase).toBe('idle');
+    release();
+    await pending;
+    expect(h.state().phase).toBe('idle');
+    expect(h.state().device).toBeNull();
+  });
 });
 
 describe('device commands', () => {
@@ -243,9 +366,9 @@ describe('device commands', () => {
     expect(await h.run('info')).toEqual([
       'Device Information:',
       '  Model:           ILUMA i',
-      '  Model number:    SIM-0001',
+      '  Model number:    P1V41M',
       '  Serial number:   hidden by the browser',
-      '  Manufacturer:    Sphere simulator',
+      '  Manufacturer:    IGOOSE simulator',
       '  Software rev:    0.0.0-sim',
       '  Product number:  SIMCHARGER0001',
       '  Stick firmware:  v1.2.3.24',
@@ -365,6 +488,78 @@ describe('device commands', () => {
     expect(h.state().finding).toBe(false);
   });
 
+  it('runs another setting after stopping Find My IQOS first', async () => {
+    const h = await connected();
+    await h.run('findmyiqos');
+    const device = h.bluetooth.device;
+    expect(await h.run('brightness low')).toEqual(['Brightness set to low']);
+    expect(device.state.vibrating).toBe(false);
+    expect(h.state().finding).toBe(false);
+    expect(h.state().brightness).toEqual({ status: 'ready', value: 'low' });
+  });
+
+  it('cancels a connection attempt on disconnect, frees the queue and drops the late link', async () => {
+    const h = harness();
+    let release: () => void = () => undefined;
+    h.bluetooth.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const attempt = h.app.run('connect');
+    while (h.state().phase !== 'connecting') await new Promise((resolve) => setTimeout(resolve, 0));
+    await h.app.run('disconnect');
+    expect(h.state().phase).toBe('idle');
+    await attempt; // the abandoned open no longer holds the command queue
+
+    await h.run('demo');
+    expect(h.state().phase).toBe('connected');
+    expect(h.state().device?.kind).toBe('simulated');
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.state().phase).toBe('connected');
+    expect(h.state().device?.kind).toBe('simulated');
+  });
+
+  it('keeps the queue alive when a store listener throws', async () => {
+    const h = harness();
+    let failed = false;
+    h.app.store.subscribe((state) => {
+      if (!failed && state.console.length > 0) {
+        failed = true;
+        throw new Error('render failed');
+      }
+    });
+    await expect(h.app.run('version')).resolves.toBeUndefined();
+    expect(failed).toBe(true);
+    expect(h.state().busy).toBe(0);
+    expect(await h.run('version')).toContain('igoose 9.9.9');
+  });
+
+  it('keeps language and hang-up lines working when a store listener throws', async () => {
+    const h = harness();
+    let throws = 2;
+    h.app.store.subscribe((state) => {
+      if (state.console.length > 0 && throws > 0) {
+        throws--;
+        throw new Error('render failed');
+      }
+    });
+    await expect(h.app.run('lang')).resolves.toBeUndefined();
+    expect(h.state().console.some((line) => line.text === 'Language: English')).toBe(true);
+    await expect(h.app.run('lang ja')).resolves.toBeUndefined();
+    expect(h.state().i18n.locale).toBe('ja');
+    await expect(h.app.run('exit')).resolves.toBeUndefined();
+    expect(h.state().console.some((line) => line.text === 'Goodbye!')).toBe(true);
+  });
+
+  it('stops Find My IQOS before reporting an invalid line', async () => {
+    const h = await connected();
+    await h.run('findmyiqos');
+    const device = h.bluetooth.device;
+    expect(await h.run('bogus')).toEqual(['Unknown command: bogus']);
+    expect(device.state.vibrating).toBe(false);
+    expect(h.state().finding).toBe(false);
+  });
+
   it('disconnects at once instead of waiting behind queued reads', async () => {
     const h = await connected();
     h.bluetooth.device.silent = true;
@@ -475,6 +670,53 @@ describe('device commands', () => {
   });
 });
 
+describe('detected holder and case', () => {
+  it('reads the parts from the DUSN and hides what the holder lacks', async () => {
+    const h = harness();
+    h.bluetooth.options = { components: { holder: 'iluma', charger: 'iluma-i' } };
+    await h.run('connect');
+    expect(h.state().device?.components).toEqual({ holder: 'iluma', charger: 'iluma-i' });
+    expect(h.state().device?.model).toBe('iluma-i');
+    expect(await h.run('flexpuff')).toEqual(['FlexPuff is not supported on this device']);
+    expect(await h.run('autostart')).toEqual(['AutoStart is not supported on this device']);
+    expect(h.state().flexpuff.status).toBe('idle');
+    expect((await h.run('help')).join('\n')).not.toMatch(/flexpuff|flexbattery|autostart/);
+  });
+
+  it('keeps the i-only settings when the holder is i and the case is original', async () => {
+    const h = harness();
+    h.bluetooth.options = { components: { holder: 'iluma-i', charger: 'iluma' } };
+    await h.run('connect');
+    expect(h.state().device?.components).toEqual({ holder: 'iluma-i', charger: 'iluma' });
+    expect(h.state().device?.model).toBe('iluma');
+    expect(await h.run('flexpuff')).toEqual(['FlexPuff: enabled']);
+    expect(await h.run('autostart')).toEqual(['Autostart: enabled']);
+  });
+
+  it('remembers a mixed kit with a saved label and detects it again', async () => {
+    const h = harness();
+    h.bluetooth.options = { components: { holder: 'iluma', charger: 'iluma-i' } };
+    await h.run('connect', 'device save mixed', 'disconnect');
+    expect(h.state().book.devices.mixed).toMatchObject({
+      model: 'iluma-i',
+      components: { holder: 'iluma', charger: 'iluma-i' },
+    });
+    await h.run('connect mixed');
+    expect(h.state().device?.components).toEqual({ holder: 'iluma', charger: 'iluma-i' });
+    expect(await h.run('flexbattery')).toEqual([
+      'FlexBattery is only available on ILUMA i and ILUMA i PRIME devices',
+    ]);
+  });
+
+  it('detects a mixed kit from the advertised name even when the name is the case model', async () => {
+    const h = harness();
+    h.bluetooth.options = { components: { holder: 'iluma-i', charger: 'iluma' } };
+    // The simulator advertises IQOS ILUMA i; the DUSN still says the case is ILUMA.
+    await h.run('connect');
+    expect(h.state().device?.components).toEqual({ holder: 'iluma-i', charger: 'iluma' });
+  });
+});
+
 describe('unknown models', () => {
   it('asks the user to pick a model, then loads its settings', async () => {
     const h = harness();
@@ -496,12 +738,38 @@ describe('unknown models', () => {
     expect(await h.run('model iluma-one')).toEqual(['This device identifies itself as ILUMA i.']);
   });
 
+  it('does not ask for a model when DUSN already identified a mixed kit', async () => {
+    const h = harness();
+    h.bluetooth.options = {
+      name: 'IQOS3_AABBCC',
+      components: { holder: 'iluma', charger: 'iluma-i' },
+    };
+    const out = await h.run('connect');
+    expect(out.join('\n')).not.toMatch(/does not say which model/);
+    expect(h.state().device).toMatchObject({
+      model: 'iluma-i',
+      detectedModel: 'unknown',
+      components: { holder: 'iluma', charger: 'iluma-i' },
+    });
+    expect(await h.run('model iluma-one')).toEqual(['This device identifies itself as ILUMA i.']);
+    expect(h.state().device?.components).toEqual({ holder: 'iluma', charger: 'iluma-i' });
+  });
+
   it('uses the saved model as a hint when reconnecting by label', async () => {
     const h = harness();
     h.bluetooth.options = { name: 'IQOS3_AABBCC' };
     await h.run('connect', 'model iluma-prime', 'device save desk', 'disconnect');
     await h.run('connect desk');
     expect(h.state().device).toMatchObject({ model: 'iluma-prime', label: 'desk' });
+  });
+
+  it('remembers a manually chosen model for reconnect --last', async () => {
+    const h = harness();
+    h.bluetooth.options = { name: 'IQOS3_AABBCC' };
+    await h.run('connect', 'model iluma-one', 'disconnect');
+    expect(h.state().book.last).toMatchObject({ model: 'iluma-one' });
+    await h.run('connect --last');
+    expect(h.state().device).toMatchObject({ model: 'iluma-one', detectedModel: 'unknown' });
   });
 });
 
@@ -577,7 +845,7 @@ describe('simulated device', () => {
   });
 });
 
-describe('without the simulator (production builds)', () => {
+describe('without a simulator gateway', () => {
   it('says whether a simulated device can be opened', () => {
     expect(harness().app.canSimulate).toBe(true);
     expect(harness(null, { simulator: false }).app.canSimulate).toBe(false);
@@ -585,8 +853,8 @@ describe('without the simulator (production builds)', () => {
 
   it('refuses demo and stays idle', async () => {
     const h = harness(null, { simulator: false });
-    expect(await h.run('demo')).toEqual(['The simulated device is only part of debug builds.']);
-    expect(await h.run('demo iluma-prime')).toEqual(['The simulated device is only part of debug builds.']);
+    expect(await h.run('demo')).toEqual(['The simulated device is not available.']);
+    expect(await h.run('demo iluma-prime')).toEqual(['The simulated device is not available.']);
     expect(h.state().phase).toBe('idle');
     expect(h.state().device).toBeNull();
   });
@@ -707,7 +975,7 @@ describe('messages the page can translate', () => {
     const offline = harness(null);
     await offline.app.run('connect');
     const [failure] = answers(offline.state().console, 0);
-    expect(failure?.text).toMatch(/^Error: transport error: this browser has no Web Bluetooth/);
+    expect(failure?.text).toMatch(/^Error: transport error: This browser has no Web Bluetooth/);
     expect(english(failure as ConsoleLine)).toBe(failure?.text.replace(/^Error: /, ''));
 
     const idle = harness();
@@ -784,7 +1052,7 @@ describe('choosing a language', () => {
     const h = speaking();
     await h.app.run('lang xx');
     expect(h.locale()).toBe('en');
-    expect(h.printed().at(-1)).toBe('Usage: lang [en|ja|zh-Hans|zh-Hant|ko|ru|it]');
+    expect(h.printed().at(-1)).toBe('Usage: lang [en|de|sr|ja|zh-Hans|zh-Hant|ko|ru|it]');
   });
 
   it('does not count as busy, so no control waits on it', async () => {
@@ -850,9 +1118,10 @@ describe('choosing a language', () => {
     expect(h.printed()).toContain('Could not write to browser storage; the change lasts until this tab closes.');
   });
 
-  it('lists lang in help', async () => {
+  it('lists lang and register in help', async () => {
     const h = speaking();
     await h.app.run('help');
     expect(h.printed().join('\n')).toMatch(/^ {2}lang \[code\]\s+Choose the language of the page$/m);
+    expect(h.printed().join('\n')).toMatch(/^ {2}register <address> <register>/m);
   });
 });

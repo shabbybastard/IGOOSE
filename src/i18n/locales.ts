@@ -2,7 +2,7 @@
  * The languages the page speaks, and how one is chosen. Pure: the caller
  * reads the address, the storage and the browser, and passes what it found.
  */
-export const LOCALES = ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it'] as const;
+export const LOCALES = ['en', 'de', 'sr', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'ru', 'it'] as const;
 export type Locale = (typeof LOCALES)[number];
 
 export const DEFAULT_LOCALE: Locale = 'en';
@@ -13,6 +13,8 @@ export const LOCALE_PARAMETER = 'lang';
 /** Each language under its own name, for the switch. */
 export const LOCALE_NAMES: Readonly<Record<Locale, string>> = {
   en: 'English',
+  de: 'Deutsch',
+  sr: 'Srpski',
   ja: '日本語',
   'zh-Hans': '简体中文',
   'zh-Hant': '繁體中文',

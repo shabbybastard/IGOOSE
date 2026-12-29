@@ -3,11 +3,11 @@ import type { I18n } from '../i18n/i18n';
 import type { MessageRef } from '../i18n/message';
 import type { DeviceInfo } from '../protocol/gatt';
 import type { Diagnosis } from '../protocol/identity';
-import type { DeviceModel } from '../protocol/model';
+import type { DeviceComponents, DeviceModel } from '../protocol/model';
 import type { BrightnessLevel, FlexBatterySettings } from '../protocol/settings';
 import type { VibrationSettings } from '../protocol/vibration';
 import type { DeviceBook } from '../storage/devices';
-import type { BluetoothSupport } from '../transport/link';
+import type { BluetoothSupport, LinkSupport } from '../transport/link';
 import type { WireDirection } from '../transport/session';
 
 /** A value read from the device, with its loading and failure states. */
@@ -27,13 +27,15 @@ export type Field<T> =
 export const IDLE: Field<never> = { status: 'idle' };
 
 export interface ConnectedDevice {
-  readonly kind: 'ble' | 'simulated';
+  readonly kind: 'ble' | 'usb' | 'simulated';
   readonly id: string;
   readonly name: string;
   /** The model in effect: detected from the name, or chosen by the user. */
   readonly model: DeviceModel;
   /** What the advertised name alone says. */
   readonly detectedModel: DeviceModel;
+  /** The case and holder in a two-piece kit, as chosen or standard; `null` for one-piece/unknown. */
+  readonly components: DeviceComponents | null;
   readonly info: DeviceInfo;
   /** The saved label used to connect, if any. */
   readonly label?: string;
@@ -63,7 +65,11 @@ export type FlexBatteryState = Required<FlexBatterySettings>;
 
 export interface AppState {
   readonly support: BluetoothSupport;
+  /** WebHID availability, tracked separately so a USB-only browser still works. */
+  readonly hidSupport: LinkSupport;
   readonly phase: 'idle' | 'connecting' | 'connected';
+  /** Which transport the current connection attempt uses, or `null` outside one. */
+  readonly connectingTransport: 'ble' | 'usb' | null;
   readonly device: ConnectedDevice | null;
   readonly battery: Field<number>;
   readonly status: Field<DeviceStatus>;
@@ -118,10 +124,17 @@ export const NO_DEVICE_FIELDS: DeviceFields = {
   finding: false,
 };
 
-export function initialState(support: BluetoothSupport, book: DeviceBook, i18n: I18n): AppState {
+export function initialState(
+  support: BluetoothSupport,
+  book: DeviceBook,
+  i18n: I18n,
+  hidSupport: LinkSupport = 'unsupported',
+): AppState {
   return {
     support,
+    hidSupport,
     phase: 'idle',
+    connectingTransport: null,
     device: null,
     ...NO_DEVICE_FIELDS,
     busy: 0,

@@ -2,13 +2,18 @@
  * A simulated IQOS that answers SCP frames in memory.
  *
  * It exists so the interface can be explored without hardware and so the
- * session, framing and command layers can be tested end to end. Only debug
- * builds include it: `main.ts` is the one place that decides. Read replies
- * follow frames captured from an ILUMA i. Three things are invented, because
+ * session, framing and command layers can be tested end to end. Every build
+ * includes it, including the deployed site. Read replies follow frames
+ * captured from an ILUMA i. Three things are invented, because
  * no capture shows them: the acknowledgement sent after a classic write, the
  * life-data frame, and every identifier (product numbers, firmware bytes).
  */
-import { type DeviceModel, modelFromLocalName } from '../protocol/model';
+import {
+  type DeviceComponents,
+  type DeviceModel,
+  componentsFor,
+  modelFromLocalName,
+} from '../protocol/model';
 import {
   FrameAssembler,
   classicFrame,
@@ -42,6 +47,8 @@ export interface SimulatorState {
 
 export interface SimulatorOptions {
   readonly name?: string;
+  /** Override the parts a two-piece simulation reports in its DUSN. */
+  readonly components?: DeviceComponents;
   /** Delay before each reply, so the interface shows work in progress. */
   readonly latencyMs?: number;
   /** Split replies into 20-byte notifications instead of sending them whole. */
@@ -75,9 +82,32 @@ const ascii = (text: string): number[] => Array.from(text, (char) => char.charCo
 const zeros = (count: number): number[] => new Array<number>(count).fill(0x00);
 const flag = (value: boolean): number => (value ? 0x01 : 0x00);
 
+/** A 14-byte DUSN payload for the platform/product words the official app maps. */
+function dusnPayload(platform: number, product: number): number[] {
+  return [platform & 0xff, (platform >> 8) & 0xff, product & 0xff, (product >> 8) & 0xff, ...zeros(10)];
+}
+
+const CHARGER_DUSN: Readonly<Record<string, readonly [number, number]>> = {
+  iluma: [0x33, 0x5a],
+  'iluma-prime': [0x33, 0x57],
+  'iluma-i': [0x33, 0x6a],
+  'iluma-i-prime': [0x33, 0x69],
+};
+
+const ONE_PIECE_DUSN: Readonly<Record<string, readonly [number, number]>> = {
+  'iluma-one': [0x34, 0x5c],
+  'iluma-i-one': [0x34, 0x68],
+};
+
+const HOLDER_DUSN: Readonly<Record<string, readonly [number, number]>> = {
+  iluma: [0x32, 0x55],
+  'iluma-i': [0x32, 0x66],
+};
+
 export class SimulatedDevice implements ScpPort {
   readonly name: string;
   readonly model: DeviceModel;
+  readonly components: DeviceComponents | null;
   readonly state: SimulatorState;
   /** Complete request frames received, oldest first. */
   readonly received: Uint8Array[] = [];
@@ -92,6 +122,7 @@ export class SimulatedDevice implements ScpPort {
   constructor(options: SimulatorOptions = {}) {
     this.name = options.name ?? 'IQOS ILUMA i';
     this.model = modelFromLocalName(this.name);
+    this.components = options.components ?? componentsFor(this.model);
     this.state = { ...DEFAULT_STATE, ...options.state };
     this.latencyMs = options.latencyMs ?? 0;
     this.fragmentReplies = options.fragmentReplies ?? false;
@@ -185,13 +216,24 @@ export class SimulatedDevice implements ScpPort {
         return { header: 0x88, payload: [0x10, 0x00, 0x01, 0x02, 0x03, 0x18, ...zeros(8)] };
       case 0xc00003:
         return { header: 0x88, payload: ascii('SIMCHARGER0001') };
+      case 0xc00020:
+        return { header: 0x84, payload: [0x0b, 0x02, 0, 0] };
+      case 0xc00120: {
+        const raw = Math.round((s.batteryMillivolts * 65536) / 524);
+        return { header: 0x85, payload: [raw & 0xff, raw >> 8, s.batteryLevel, 27] };
+      }
+      case 0xc00160: {
+        const raw = Math.round(s.batteryMillivolts / 2);
+        return { header: 0x85, payload: [raw & 0xff, raw >> 8, s.batteryLevel, 27] };
+      }
+      case 0xc00100: {
+        const parts = this.components;
+        const one = ONE_PIECE_DUSN[this.model];
+        const pair = parts === null ? one : CHARGER_DUSN[parts.charger];
+        return { header: 0x89, payload: pair === undefined ? zeros(14) : dusnPayload(pair[0], pair[1]) };
+      }
       case 0xc00021:
-        return {
-          header: 0x88,
-          payload: [0x00, s.batteryMillivolts & 0xff, s.batteryMillivolts >> 8, ...zeros(11)],
-        };
-      case 0xc00100:
-        return { header: 0x89, payload: zeros(14) };
+        return { header: 0x88, payload: zeros(14) };
       case 0xc00223:
         return { header: 0x86, payload: [s.brightness === 'high' ? 0x64 : 0x1e, 0, 0, 0] };
       case 0xc04623:
@@ -207,6 +249,15 @@ export class SimulatedDevice implements ScpPort {
         return { header: 0x88, payload: [0x0e, 0x00, 0x01, 0x02, 0x03, 0x18, ...zeros(8)] };
       case 0xc90003:
         return { header: 0x88, payload: ascii('SIMHOLDER00001') };
+      case 0xc90021:
+        return {
+          header: 0x84,
+          payload: [s.batteryMillivolts & 0xff, (s.batteryMillivolts >> 8) & 0xff, 0, 0],
+        };
+      case 0xc90100: {
+        const pair = this.components === null ? undefined : HOLDER_DUSN[this.components.holder];
+        return { header: 0x89, payload: pair === undefined ? zeros(14) : dusnPayload(pair[0], pair[1]) };
+      }
       case 0xc90004:
         return { header: 0x84, payload: [s.locked ? 0x02 : 0x00, 0, 0, 0] };
       case 0xc94404:
@@ -236,6 +287,12 @@ export class SimulatedDevice implements ScpPort {
         s.eco = first === 0x01;
         return 'ack';
       case 0xc90704:
+        if (first === 0x02) {
+          return {
+            header: 0x8b,
+            payload: [0x02, ...zeros(4), s.charge ? 0x00 : 0x09, 0x01, 0x01, 0x01, ...zeros(5)],
+          };
+        }
         if (first !== 0x04 && first !== 0x05) return null;
         return {
           header: 0x8b,
@@ -320,7 +377,7 @@ export function openSimulatedLink(
     info: {
       modelNumber: 'SIM-0001',
       softwareRevision: '0.0.0-sim',
-      manufacturerName: 'Sphere simulator',
+      manufacturerName: 'IGOOSE simulator',
     },
     transport: session,
     readBatteryLevel: async () => {
